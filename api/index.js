@@ -86655,6 +86655,7 @@ __export(schema_exports, {
   institutionRankings: () => institutionRankings,
   institutions: () => institutions,
   institutionsRelations: () => institutionsRelations,
+  notifications: () => notifications,
   otpResets: () => otpResets,
   otpVerifications: () => otpVerifications,
   studentProfiles: () => studentProfiles,
@@ -86750,9 +86751,22 @@ var institutions = pgTable("institutions", {
   semesterFeeBdt: integer("semester_fee_bdt"),
   admissionFeeBdt: integer("admission_fee_bdt"),
   estimatedTotalCostBdt: integer("estimated_total_cost_bdt"),
+  officialCircularPdfUrl: text("official_circular_pdf_url"),
+  officialCircularTitle: text("official_circular_title"),
   updatedBy: text("updated_by"),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at").defaultNow().notNull()
+});
+var notifications = pgTable("notifications", {
+  id: serial("id").primaryKey(),
+  title: text("title").notNull(),
+  summary: text("summary").notNull(),
+  content: text("content").notNull(),
+  category: text("category").notNull().default("General"),
+  // 'General' | 'Admission' | 'Exam' | 'Guideline'
+  isPublished: boolean("is_published").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull()
 });
 var institutionRankings = pgTable("institution_rankings", {
   id: serial("id").primaryKey(),
@@ -137673,10 +137687,20 @@ async function ensureSeeded() {
 async function ensurePostgresSchemaBootstrapped() {
   try {
     const tableProbe = await db.execute(sql`
-      SELECT to_regclass('public.users') AS users_table, to_regclass('public.institutions') AS inst_table;
+      SELECT 
+        to_regclass('public.users') AS users_table, 
+        to_regclass('public.institutions') AS inst_table,
+        to_regclass('public.notifications') AS notifications_table;
     `);
     const probeRow = tableProbe.rows[0];
-    if (probeRow?.users_table && probeRow?.inst_table) {
+    if (probeRow?.users_table && probeRow?.inst_table && probeRow?.notifications_table) {
+      try {
+        await db.execute(sql`
+          ALTER TABLE institutions ADD COLUMN IF NOT EXISTS official_circular_pdf_url TEXT;
+          ALTER TABLE institutions ADD COLUMN IF NOT EXISTS official_circular_title TEXT;
+        `);
+      } catch {
+      }
       return;
     }
   } catch (probeError) {
@@ -137871,7 +137895,20 @@ async function ensurePostgresSchemaBootstrapped() {
         updated_at TIMESTAMP NOT NULL DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS notifications (
+        id SERIAL PRIMARY KEY,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        content TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'General',
+        is_published BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+
       ALTER TABLE institutions ADD COLUMN IF NOT EXISTS updated_by TEXT;
+      ALTER TABLE institutions ADD COLUMN IF NOT EXISTS official_circular_pdf_url TEXT;
+      ALTER TABLE institutions ADD COLUMN IF NOT EXISTS official_circular_title TEXT;
       ALTER TABLE institution_rankings ADD COLUMN IF NOT EXISTS updated_by TEXT;
       ALTER TABLE circulars ADD COLUMN IF NOT EXISTS updated_by TEXT;
       ALTER TABLE admission_rules ADD COLUMN IF NOT EXISTS updated_by TEXT;
@@ -137899,6 +137936,54 @@ async function runIdempotentSeed() {
     requireLogin: DEFAULT_HELP_SETTINGS.requireLogin,
     updatedBy: null
   }).onConflictDoNothing({ target: helpSettings.id });
+  try {
+    const existingNotices = await db.select({ id: notifications.id }).from(notifications).limit(1);
+    if (existingNotices.length === 0) {
+      await db.insert(notifications).values([
+        {
+          title: "\u09E8\u09E6\u09E8\u09EB-\u09E8\u09E6\u09E8\u09EC \u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09AC\u09B0\u09CD\u09B7\u09C7\u09B0 \u09AC\u09BF\u09B6\u09CD\u09AC\u09AC\u09BF\u09A6\u09CD\u09AF\u09BE\u09B2\u09DF \u09AD\u09B0\u09CD\u09A4\u09BF \u09AA\u09B0\u09C0\u0995\u09CD\u09B7\u09BE\u09B0 \u09B8\u09AE\u09A8\u09CD\u09AC\u09BF\u09A4 \u09B8\u09AE\u09DF\u09B8\u09C2\u099A\u09BF \u0993 \u09A6\u09BF\u0995\u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE",
+          summary: "\u09AC\u09BE\u0982\u09B2\u09BE\u09A6\u09C7\u09B6\u09C7\u09B0 \u09B8\u0995\u09B2 \u09B8\u09CD\u09AC\u09BE\u09DF\u09A4\u09CD\u09A4\u09B6\u09BE\u09B8\u09BF\u09A4, \u09B8\u09BE\u09A7\u09BE\u09B0\u09A3 \u09AA\u09BE\u09AC\u09B2\u09BF\u0995, \u09AA\u09CD\u09B0\u0995\u09CC\u09B6\u09B2, \u09AE\u09C7\u09A1\u09BF\u0995\u09C7\u09B2 \u0993 \u099C\u09BF\u098F\u09B8\u099F\u09BF \u0997\u09C1\u099A\u09CD\u099B \u09AC\u09BF\u09B6\u09CD\u09AC\u09AC\u09BF\u09A6\u09CD\u09AF\u09BE\u09B2\u09DF\u09C7\u09B0 \u09E8\u09E6\u09E8\u09EB-\u09E8\u09E6\u09E8\u09EC \u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09AC\u09B0\u09CD\u09B7\u09C7\u09B0 \u09AD\u09B0\u09CD\u09A4\u09BF \u0995\u09BE\u09B0\u09CD\u09AF\u0995\u09CD\u09B0\u09AE\u09C7\u09B0 \u09AA\u09CD\u09B0\u09BE\u09A5\u09AE\u09BF\u0995 \u09AC\u09BF\u099C\u09CD\u099E\u09AA\u09CD\u09A4\u09BF \u0993 \u0986\u09AC\u09C7\u09A6\u09A8\u09C7\u09B0 \u09B6\u09B0\u09CD\u09A4\u09BE\u09AC\u09B2\u09C0\u0964",
+          content: `\u09AC\u09BE\u0982\u09B2\u09BE\u09A6\u09C7\u09B6\u09C7\u09B0 \u09E8\u09E6\u09E8\u09EB-\u09E8\u09E6\u09E8\u09EC \u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09AC\u09B0\u09CD\u09B7\u09C7 \u09B8\u09CD\u09A8\u09BE\u09A4\u0995 \u09AA\u09CD\u09B0\u09A5\u09AE \u09AC\u09B0\u09CD\u09B7\u09C7 \u09AD\u09B0\u09CD\u09A4\u09BF\u099A\u09CD\u099B\u09C1 \u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09B0\u09CD\u09A5\u09C0\u09A6\u09C7\u09B0 \u09B8\u09C1\u09AC\u09BF\u09A7\u09BE\u09B0\u09CD\u09A5\u09C7 \u09A6\u09C7\u09B6\u09C7\u09B0 \u09B8\u0995\u09B2 \u09B8\u09CD\u09AC\u09BE\u09AF\u09BC\u09A4\u09CD\u09A4\u09B6\u09BE\u09B8\u09BF\u09A4 \u0993 \u09AA\u09BE\u09AC\u09B2\u09BF\u0995 \u09AC\u09BF\u09B6\u09CD\u09AC\u09AC\u09BF\u09A6\u09CD\u09AF\u09BE\u09B2\u09DF\u09C7\u09B0 \u09AD\u09B0\u09CD\u09A4\u09BF \u0995\u09BE\u09B0\u09CD\u09AF\u0995\u09CD\u09B0\u09AE\u09C7\u09B0 \u09AC\u09BF\u099C\u09CD\u099E\u09AA\u09CD\u09A4\u09BF \u09AA\u09CD\u09B0\u0995\u09BE\u09B6\u09BF\u09A4 \u09B9\u099A\u09CD\u099B\u09C7\u0964
+
+\u09E7. \u09A2\u09BE\u0995\u09BE \u09AC\u09BF\u09B6\u09CD\u09AC\u09AC\u09BF\u09A6\u09CD\u09AF\u09BE\u09B2\u09DF, \u099C\u09BE\u09B9\u09BE\u0999\u09CD\u0997\u09C0\u09B0\u09A8\u0997\u09B0 \u09AC\u09BF\u09B6\u09CD\u09AC\u09AC\u09BF\u09A6\u09CD\u09AF\u09BE\u09B2\u09DF, \u09B0\u09BE\u099C\u09B6\u09BE\u09B9\u09C0 \u09AC\u09BF\u09B6\u09CD\u09AC\u09AC\u09BF\u09A6\u09CD\u09AF\u09BE\u09B2\u09DF \u0993 \u099A\u099F\u09CD\u099F\u0997\u09CD\u09B0\u09BE\u09AE \u09AC\u09BF\u09B6\u09CD\u09AC\u09AC\u09BF\u09A6\u09CD\u09AF\u09BE\u09B2\u09DF \u09A8\u09BF\u099C\u09B8\u09CD\u09AC \u09AA\u09A6\u09CD\u09A7\u09A4\u09BF\u09A4\u09C7 \u09AA\u09B0\u09C0\u0995\u09CD\u09B7\u09BE \u0997\u09CD\u09B0\u09B9\u09A3 \u0995\u09B0\u09AC\u09C7\u0964
+\u09E8. \u09AC\u09C1\u09DF\u09C7\u099F \u098F\u09AC\u0982 \u09AA\u09CD\u09B0\u0995\u09CC\u09B6\u09B2 \u0997\u09C1\u099A\u09CD\u099B (\u099A\u09C1\u09DF\u09C7\u099F, \u0995\u09C1\u09DF\u09C7\u099F, \u09B0\u09C1\u09DF\u09C7\u099F) \u09AA\u09CD\u09B0\u09BE\u0995-\u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09A8\u09C0 \u0993 \u09AE\u09C2\u09B2 \u09B2\u09BF\u0996\u09BF\u09A4 \u09AA\u09B0\u09C0\u0995\u09CD\u09B7\u09BE\u09B0 \u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u09A4\u09C7 \u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09B0\u09CD\u09A5\u09C0 \u09AD\u09B0\u09CD\u09A4\u09BF \u0995\u09B0\u09BE\u09AC\u09C7\u0964
+\u09E9. \u099C\u09BF\u098F\u09B8\u099F\u09BF \u0997\u09C1\u099A\u09CD\u099B\u09AD\u09C1\u0995\u09CD\u09A4 \u09B8\u09BE\u09A7\u09BE\u09B0\u09A3 \u0993 \u09AC\u09BF\u099C\u09CD\u099E\u09BE\u09A8 \u09AA\u09CD\u09B0\u09AF\u09C1\u0995\u09CD\u09A4\u09BF \u09AC\u09BF\u09B6\u09CD\u09AC\u09AC\u09BF\u09A6\u09CD\u09AF\u09BE\u09B2\u09DF\u0997\u09C1\u09B2\u09CB\u09B0 \u099C\u09A8\u09CD\u09AF \u098F\u0995\u0995 \u0986\u09AC\u09C7\u09A6\u09A8 \u09AA\u09CD\u09B0\u0995\u09CD\u09B0\u09BF\u09DF\u09BE\u09B0 \u09AE\u09BE\u09A7\u09CD\u09AF\u09AE\u09C7 \u09AD\u09B0\u09CD\u09A4\u09BF \u09AA\u09B0\u09C0\u0995\u09CD\u09B7\u09BE \u0985\u09A8\u09C1\u09B7\u09CD\u09A0\u09BF\u09A4 \u09B9\u09AC\u09C7\u0964
+
+\u09B8\u0995\u09B2 \u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09B0\u09CD\u09A5\u09C0\u0995\u09C7 \u09A8\u09BF\u099C \u09A8\u09BF\u099C \u0987\u0989\u09A8\u09BF\u099F\u09C7\u09B0 \u09A8\u09CD\u09AF\u09C2\u09A8\u09A4\u09AE \u099C\u09BF\u09AA\u09BF\u098F \u09AF\u09CB\u0997\u09CD\u09AF\u09A4\u09BE, \u09EA\u09B0\u09CD\u09A5 \u09AC\u09BF\u09B7\u09DF \u09B8\u0982\u0995\u09CD\u09B0\u09BE\u09A8\u09CD\u09A4 \u09A8\u09BF\u09DF\u09AE\u09BE\u09AC\u09B2\u09C0 \u098F\u09AC\u0982 \u09AA\u09CD\u09B0\u09DF\u09CB\u099C\u09A8\u09C0\u09DF \u09A8\u09A5\u09BF\u09AA\u09A4\u09CD\u09B0 \u09AA\u09CD\u09B0\u09B8\u09CD\u09A4\u09C1\u09A4 \u09B0\u09BE\u0996\u09BE\u09B0 \u09AA\u09B0\u09BE\u09AE\u09B0\u09CD\u09B6 \u09A6\u09C7\u0993\u09DF\u09BE \u09B9\u099A\u09CD\u099B\u09C7\u0964 \u09A1\u09CD\u09B0\u09BF\u09AE \u0987\u0989\u09A8\u09BF\u09AD\u09BE\u09B0\u09CD\u09B8\u09BF\u099F\u09BF \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09AB\u09B0\u09CD\u09AE \u09A5\u09C7\u0995\u09C7 \u09A8\u09BF\u09DF\u09AE\u09BF\u09A4 \u0986\u09AA\u09A1\u09C7\u099F \u09B2\u0995\u09CD\u09B7\u09CD\u09AF \u09B0\u09BE\u0996\u09C1\u09A8\u0964`,
+          category: "Admission",
+          isPublished: true
+        },
+        {
+          title: "\u098F\u09B8\u098F\u09B8\u09B8\u09BF \u0993 \u098F\u0987\u099A\u098F\u09B8\u09B8\u09BF \u09AB\u09B2\u09BE\u09AB\u09B2 \u0985\u09A8\u09C1\u09AF\u09BE\u09DF\u09C0 \u09B8\u09A0\u09BF\u0995 \u0987\u0989\u09A8\u09BF\u099F \u0993 \u09AC\u09BF\u09B7\u09DF \u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09A8 \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09BF\u0995\u09BE",
+          summary: "\u09AC\u09BF\u099C\u09CD\u099E\u09BE\u09A8, \u09AE\u09BE\u09A8\u09AC\u09BF\u0995 \u0993 \u09AC\u09CD\u09AF\u09AC\u09B8\u09BE\u09DF \u09B6\u09BF\u0995\u09CD\u09B7\u09BE \u09B6\u09BE\u0996\u09BE\u09B0 \u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09B0\u09CD\u09A5\u09C0\u09A6\u09C7\u09B0 \u09AB\u09B2\u09BE\u09AB\u09B2 \u0985\u09A8\u09C1\u09AF\u09BE\u09DF\u09C0 \u0995\u09CB\u09A8 \u0995\u09CB\u09A8 \u0987\u0989\u09A8\u09BF\u099F\u09C7 \u0986\u09AC\u09C7\u09A6\u09A8\u09C7\u09B0 \u09B8\u09C1\u09AF\u09CB\u0997 \u09B0\u09DF\u09C7\u099B\u09C7 \u098F\u09AC\u0982 \u09EA\u09B0\u09CD\u09A5 \u09AC\u09BF\u09B7\u09DF \u0995\u09C0\u09AD\u09BE\u09AC\u09C7 \u099C\u09BF\u09AA\u09BF\u098F\u09A4\u09C7 \u0997\u09A3\u09A8\u09BE \u0995\u09B0\u09BE \u09B9\u09DF\u0964",
+          content: `\u0989\u099A\u09CD\u099A\u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09DF \u0995\u09BE\u0999\u09CD\u0995\u09CD\u09B7\u09BF\u09A4 \u09AC\u09BF\u09B7\u09DF \u09AA\u09C7\u09A4\u09C7 \u09B8\u09A0\u09BF\u0995 \u0987\u0989\u09A8\u09BF\u099F \u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09A8 \u0985\u09A4\u09CD\u09AF\u09A8\u09CD\u09A4 \u0997\u09C1\u09B0\u09C1\u09A4\u09CD\u09AC\u09AA\u09C2\u09B0\u09CD\u09A3\u0964 \u0985\u09A8\u09C7\u0995 \u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09B0\u09CD\u09A5\u09C0 \u09AC\u09BF\u09AD\u09BE\u0997 \u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8 (Arts & Social Sciences \u09AC\u09BE IBA) \u0987\u0989\u09A8\u09BF\u099F\u09C7 \u0986\u09AC\u09C7\u09A6\u09A8 \u0995\u09B0\u09A4\u09C7 \u09A6\u09CD\u09AC\u09BF\u09A7\u09BE\u09A6\u09CD\u09AC\u09A8\u09CD\u09A6\u09CD\u09AC\u09C7 \u09AD\u09CB\u0997\u09C7\u09A8\u0964
+
+\u09AE\u09C2\u09B2 \u09AC\u09BF\u09AC\u09C7\u099A\u09CD\u09AF \u09AC\u09BF\u09B7\u09DF\u09B8\u09AE\u09C2\u09B9:
+- \u09AE\u09BE\u09A8\u09AC\u09BF\u0995 \u0993 \u09AC\u09CD\u09AF\u09AC\u09B8\u09BE\u09DF \u09B6\u09BE\u0996\u09BE\u09B0 \u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09B0\u09CD\u09A5\u09C0\u09B0\u09BE \u09AC\u09BF\u09AD\u09BE\u0997 \u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8 \u0987\u0989\u09A8\u09BF\u099F\u09C7\u09B0 \u09AE\u09BE\u09A7\u09CD\u09AF\u09AE\u09C7 \u0985\u09B0\u09CD\u09A5\u09A8\u09C0\u09A4\u09BF, \u0986\u0987\u09A8, \u0986\u09A8\u09CD\u09A4\u09B0\u09CD\u099C\u09BE\u09A4\u09BF\u0995 \u09B8\u09AE\u09CD\u09AA\u09B0\u09CD\u0995, \u0987\u0982\u09B0\u09C7\u099C\u09BF \u0993 \u0997\u09A3\u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997\u09C7\u09B0 \u09AE\u09A4\u09CB \u09B6\u09C0\u09B0\u09CD\u09B7 \u09AC\u09BF\u09B7\u09DF\u09C7 \u09AA\u09DC\u09BE\u09B0 \u09B8\u09C1\u09AF\u09CB\u0997 \u09AA\u09BE\u09A8\u0964
+- \u09AC\u09BF\u099C\u09CD\u099E\u09BE\u09A8 \u09AC\u09BF\u09AD\u09BE\u0997\u09C7\u09B0 \u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09B0\u09CD\u09A5\u09C0\u09B0\u09BE \u0987\u099E\u09CD\u099C\u09BF\u09A8\u09BF\u09DF\u09BE\u09B0\u09BF\u0982 \u0993 \u09AC\u09BF\u099C\u09CD\u099E\u09BE\u09A8\u09C7\u09B0 \u09AA\u09BE\u09B6\u09BE\u09AA\u09BE\u09B6\u09BF \u09AC\u09CD\u09AF\u09AC\u09B8\u09BE\u09DF \u09AA\u09CD\u09B0\u09B6\u09BE\u09B8\u09A8 (\u0986\u0987\u09AC\u09BF\u098F \u0993 \u09AC\u09BE\u09A3\u09BF\u099C\u09CD\u09AF \u0985\u09A8\u09C1\u09B7\u09A6)-\u098F \u0986\u09AC\u09C7\u09A6\u09A8 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09C7\u09A8\u0964
+- \u09AE\u09C7\u09A1\u09BF\u0995\u09C7\u09B2 \u0995\u09B2\u09C7\u099C\u09C7 \u09AD\u09B0\u09CD\u09A4\u09BF\u09B0 \u0995\u09CD\u09B7\u09C7\u09A4\u09CD\u09B0\u09C7 \u099C\u09C0\u09AC\u09AC\u09BF\u099C\u09CD\u099E\u09BE\u09A8 \u0993 \u09B0\u09B8\u09BE\u09DF\u09A8\u09C7 \u09A8\u09BF\u09B0\u09CD\u09A6\u09BF\u09B7\u09CD\u099F \u0997\u09CD\u09B0\u09C7\u09A1 \u09AA\u09DF\u09C7\u09A8\u09CD\u099F \u09A5\u09BE\u0995\u09BE \u09AC\u09BE\u09A7\u09CD\u09AF\u09A4\u09BE\u09AE\u09C2\u09B2\u0995\u0964
+
+\u09A1\u09CD\u09B0\u09BF\u09AE \u0987\u0989\u09A8\u09BF\u09AD\u09BE\u09B0\u09CD\u09B8\u09BF\u099F\u09BF\u09B0 '\u09B8\u09CD\u09AE\u09BE\u09B0\u09CD\u099F \u098F\u09B2\u09BF\u099C\u09BF\u09AC\u09BF\u09B2\u09BF\u099F\u09BF \u099A\u09C7\u0995\u09BE\u09B0' \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09C7 \u0986\u09AA\u09A8\u09BE\u09B0 \u099C\u09BF\u09AA\u09BF\u098F \u0987\u09A8\u09AA\u09C1\u099F \u09A6\u09BF\u09DF\u09C7 \u09A4\u09BE\u09CE\u0995\u09CD\u09B7\u09A3\u09BF\u0995 \u09AF\u09CB\u0997\u09CD\u09AF \u0987\u0989\u09A8\u09BF\u099F\u0997\u09C1\u09B2\u09CB\u09B0 \u09A4\u09BE\u09B2\u09BF\u0995\u09BE \u09A6\u09C7\u0996\u09C1\u09A8\u0964`,
+          category: "Guideline",
+          isPublished: true
+        },
+        {
+          title: "\u0995\u09CD\u09AF\u09BE\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 \u09B8\u09BE\u09AC\u099C\u09C7\u0995\u09CD\u099F \u09AB\u09BE\u0987\u09A8\u09CD\u09A1\u09BE\u09B0 \u0993 \u098F\u0986\u0987 \u0985\u09CD\u09AF\u09BE\u09B8\u09C7\u09B8\u09AE\u09C7\u09A8\u09CD\u099F \u099F\u09C1\u09B2 \u0989\u09A8\u09CD\u09AE\u09CB\u099A\u09A8",
+          summary: "\u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09B0\u09CD\u09A5\u09C0\u09A6\u09C7\u09B0 \u0986\u0997\u09CD\u09B0\u09B9, \u09AE\u09C7\u09A7\u09BE \u0993 \u09AD\u09AC\u09BF\u09B7\u09CD\u09AF\u09CE \u099C\u09AC \u09AE\u09BE\u09B0\u09CD\u0995\u09C7\u099F\u09C7\u09B0 \u099A\u09BE\u09B9\u09BF\u09A6\u09BE\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09B8\u09BE\u09AE\u099E\u09CD\u099C\u09B8\u09CD\u09AF \u09B0\u09C7\u0996\u09C7 \u09B8\u09A0\u09BF\u0995 \u09AC\u09BF\u09AD\u09BE\u0997 \u09A8\u09BF\u09B0\u09CD\u09A7\u09BE\u09B0\u09A3\u09C7 \u09A1\u09CD\u09B0\u09BF\u09AE \u0987\u0989\u09A8\u09BF\u09AD\u09BE\u09B0\u09CD\u09B8\u09BF\u099F\u09BF\u09B0 \u09A8\u09A4\u09C1\u09A8 \u0987\u09A8\u09CD\u099F\u09BE\u09B0\u09C7\u0995\u09CD\u099F\u09BF\u09AD \u0995\u09C1\u0987\u099C \u099F\u09C1\u09B2\u0964",
+          content: `\u09AD\u09B0\u09CD\u09A4\u09BF \u09AA\u09B0\u09C0\u0995\u09CD\u09B7\u09BE\u09B0 \u09AA\u09CD\u09B0\u09B8\u09CD\u09A4\u09C1\u09A4\u09BF \u099A\u09B2\u09BE\u0995\u09BE\u09B2\u09C0\u09A8 \u09B8\u09AE\u09DF\u09C7 \u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09B0\u09CD\u09A5\u09C0\u09A6\u09C7\u09B0 \u09B8\u09AC\u099A\u09C7\u09DF\u09C7 \u09AC\u09DC \u099A\u09CD\u09AF\u09BE\u09B2\u09C7\u099E\u09CD\u099C \u09B9\u09B2\u09CB \u09A8\u09BF\u099C\u09C7\u09B0 \u09AA\u099B\u09A8\u09CD\u09A6\u09C7\u09B0 \u09AC\u09BF\u09B7\u09DF\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AC\u09BE\u09B8\u09CD\u09A4\u09AC \u099C\u09AC \u09AE\u09BE\u09B0\u09CD\u0995\u09C7\u099F\u09C7\u09B0 \u09B8\u09AE\u09CD\u09AD\u09BE\u09AC\u09A8\u09BE \u09AE\u09C7\u09B2\u09BE\u09A8\u09CB\u0964
+
+\u09A1\u09CD\u09B0\u09BF\u09AE \u0987\u0989\u09A8\u09BF\u09AD\u09BE\u09B0\u09CD\u09B8\u09BF\u099F\u09BF \u0986\u09A8\u09A8\u09CD\u09A6\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u099C\u09BE\u09A8\u09BE\u099A\u09CD\u099B\u09C7 \u09AF\u09C7 \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09AB\u09B0\u09CD\u09AE\u09C7 \u09AF\u09C1\u0995\u09CD\u09A4 \u09B9\u09DF\u09C7\u099B\u09C7 \u0987\u09A8\u09CD\u099F\u09BE\u09B0\u09C7\u0995\u09CD\u099F\u09BF\u09AD '\u0995\u09CD\u09AF\u09BE\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09B8\u09BE\u09AC\u099C\u09C7\u0995\u09CD\u099F \u09AB\u09BE\u0987\u09A8\u09CD\u09A1\u09BE\u09B0' \u099F\u09C1\u09B2\u0964 \u098F\u0987 \u099F\u09C1\u09B2\u09C7\u09B0 \u09AE\u09BE\u09A7\u09CD\u09AF\u09AE\u09C7:
+- \u09AE\u09BE\u09A4\u09CD\u09B0 \u09EC\u099F\u09BF \u09B8\u09B9\u099C \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8\u09C7\u09B0 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09DF\u09C7 \u09A8\u09BF\u099C\u09C7\u09B0 \u0986\u0997\u09CD\u09B0\u09B9 \u0993 \u09A6\u0995\u09CD\u09B7\u09A4\u09BE\u09B0 \u0995\u09CD\u09B7\u09C7\u09A4\u09CD\u09B0 \u099A\u09BF\u09B9\u09CD\u09A8\u09BF\u09A4 \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u0964
+- \u09AA\u09CD\u09B0\u09AF\u09C1\u0995\u09CD\u09A4\u09BF, \u09B8\u09CD\u09AC\u09BE\u09B8\u09CD\u09A5\u09CD\u09AF\u09B8\u09C7\u09AC\u09BE, \u09AC\u09CD\u09AF\u09AC\u09B8\u09BE \u0993 \u0995\u09B0\u09AA\u09CB\u09B0\u09C7\u099F, \u09B8\u09BF\u09AD\u09BF\u09B2 \u09B8\u09BE\u09B0\u09CD\u09AD\u09BF\u09B8 \u09AC\u09BE \u09B8\u09BE\u09AE\u09BE\u099C\u09BF\u0995 \u0997\u09AC\u09C7\u09B7\u09A3\u09BE\u09B0 \u09AE\u09A4\u09CB \u09AB\u09BF\u09B2\u09CD\u09A1\u09C7 \u0989\u09AA\u09AF\u09C1\u0995\u09CD\u09A4 \u09AC\u09BF\u09B6\u09CD\u09AC\u09AC\u09BF\u09A6\u09CD\u09AF\u09BE\u09B2\u09DF \u0993 \u09A1\u09BF\u0997\u09CD\u09B0\u09BF\u09B0 \u09B8\u09C1\u09AA\u09BE\u09B0\u09BF\u09B6 \u09AA\u09BE\u0993\u09DF\u09BE \u09AF\u09BE\u09DF\u0964
+- \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09AC\u09BF\u09A8\u09BE\u09AE\u09C2\u09B2\u09CD\u09AF\u09C7 \u098F\u09AC\u0982 \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09AC\u09BE \u0995\u09AE\u09CD\u09AA\u09BF\u0989\u099F\u09BE\u09B0 \u09A5\u09C7\u0995\u09C7 \u09AF\u09C7 \u0995\u09CB\u09A8\u09CB \u09B6\u09BF\u0995\u09CD\u09B7\u09BE\u09B0\u09CD\u09A5\u09C0 \u098F\u0987 \u09B8\u09C1\u09AC\u09BF\u09A7\u09BE \u0997\u09CD\u09B0\u09B9\u09A3 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964`,
+          category: "General",
+          isPublished: true
+        }
+      ]);
+    }
+  } catch (noticeSeedErr) {
+    console.warn("[Seed Data] Notifications initial seed warning:", noticeSeedErr);
+  }
   const demoStudentEmail = "student@dreamuniversity.edu.bd";
   await db.insert(users).values({
     uid: "student-seed-1",
@@ -140216,6 +140301,8 @@ function createApp() {
           semesterFeeBdt: semesterFee,
           admissionFeeBdt: admissionFee,
           estimatedTotalCostBdt: estimatedTotal,
+          officialCircularPdfUrl: b.officialCircularPdfUrl ? String(b.officialCircularPdfUrl).trim() : null,
+          officialCircularTitle: b.officialCircularTitle ? String(b.officialCircularTitle).trim() : null,
           updatedBy
         }).returning();
         await writeAuditLog({
@@ -140275,6 +140362,8 @@ function createApp() {
           semesterFeeBdt: semesterFee,
           admissionFeeBdt: admissionFee,
           estimatedTotalCostBdt: estimatedTotal,
+          officialCircularPdfUrl: "officialCircularPdfUrl" in b ? b.officialCircularPdfUrl ? String(b.officialCircularPdfUrl).trim() : null : existing.officialCircularPdfUrl,
+          officialCircularTitle: "officialCircularTitle" in b ? b.officialCircularTitle ? String(b.officialCircularTitle).trim() : null : existing.officialCircularTitle,
           updatedBy
         }).where(eq(institutions.id, instId)).returning();
         await writeAuditLog({
@@ -141093,6 +141182,141 @@ function createApp() {
       } catch (error2) {
         console.error("Audit log error:", error2);
         res.status(500).json({ error: "Failed to load audit logs." });
+      }
+    }
+  );
+  app2.get("/api/notifications", async (_req, res) => {
+    try {
+      const rows = await db.select().from(notifications).where(eq(notifications.isPublished, true)).orderBy(desc(notifications.createdAt));
+      res.json({ notifications: rows });
+    } catch (error2) {
+      console.error("Fetch notifications error:", error2);
+      res.status(500).json({ error: "Failed to load notifications." });
+    }
+  });
+  app2.get("/api/notifications/:id", async (req, res) => {
+    try {
+      const nid = Number(req.params.id);
+      if (!Number.isInteger(nid) || nid <= 0) {
+        return res.status(400).json({ error: "Invalid notification ID." });
+      }
+      const rows = await db.select().from(notifications).where(and(eq(notifications.id, nid), eq(notifications.isPublished, true))).limit(1);
+      if (!rows[0]) return res.status(404).json({ error: "Notification not found." });
+      res.json({ notification: rows[0] });
+    } catch (error2) {
+      console.error("Fetch notification error:", error2);
+      res.status(500).json({ error: "Failed to load notification." });
+    }
+  });
+  app2.get(
+    "/api/admin/notifications",
+    requireAuth,
+    requireRoles("super_admin", "admin"),
+    async (_req, res) => {
+      try {
+        const rows = await db.select().from(notifications).orderBy(desc(notifications.createdAt));
+        res.json({ notifications: rows });
+      } catch (error2) {
+        console.error("Admin fetch notifications error:", error2);
+        res.status(500).json({ error: "Failed to load notifications." });
+      }
+    }
+  );
+  app2.post(
+    "/api/admin/notifications",
+    requireAuth,
+    requireRoles("super_admin", "admin"),
+    async (req, res) => {
+      try {
+        const b = req.body ?? {};
+        const title = String(b.title ?? "").trim();
+        const summary = String(b.summary ?? "").trim();
+        const content = String(b.content ?? "").trim();
+        const category = String(b.category ?? "General").trim();
+        const isPublished = b.isPublished === true || b.isPublished === "true";
+        if (!title || !summary || !content) {
+          return res.status(400).json({ error: "title, summary, and content are required." });
+        }
+        const [created] = await db.insert(notifications).values({ title, summary, content, category, isPublished }).returning();
+        await writeAuditLog({
+          actorUserId: req.authUser.id,
+          actorEmail: req.authUser.email || req.authUser.uid,
+          actorRole: req.authUser.adminRole,
+          action: "NOTIFICATION_CREATED",
+          entityType: "notification",
+          entityId: created.id,
+          details: { title, category, isPublished }
+        });
+        res.status(201).json({ notification: created });
+      } catch (error2) {
+        console.error("Create notification error:", error2);
+        res.status(500).json({ error: "Failed to create notification." });
+      }
+    }
+  );
+  app2.put(
+    "/api/admin/notifications/:id",
+    requireAuth,
+    requireRoles("super_admin", "admin"),
+    async (req, res) => {
+      try {
+        const nid = Number(req.params.id);
+        if (!Number.isInteger(nid) || nid <= 0) {
+          return res.status(400).json({ error: "Invalid notification ID." });
+        }
+        const existing = (await db.select().from(notifications).where(eq(notifications.id, nid)).limit(1))[0];
+        if (!existing) return res.status(404).json({ error: "Notification not found." });
+        const b = req.body ?? {};
+        const [updated] = await db.update(notifications).set({
+          title: b.title ? String(b.title).trim() : existing.title,
+          summary: b.summary ? String(b.summary).trim() : existing.summary,
+          content: b.content ? String(b.content).trim() : existing.content,
+          category: b.category ? String(b.category).trim() : existing.category,
+          isPublished: b.isPublished !== void 0 ? b.isPublished === true || b.isPublished === "true" : existing.isPublished,
+          updatedAt: /* @__PURE__ */ new Date()
+        }).where(eq(notifications.id, nid)).returning();
+        await writeAuditLog({
+          actorUserId: req.authUser.id,
+          actorEmail: req.authUser.email || req.authUser.uid,
+          actorRole: req.authUser.adminRole,
+          action: "NOTIFICATION_UPDATED",
+          entityType: "notification",
+          entityId: nid,
+          details: { title: updated.title }
+        });
+        res.json({ notification: updated });
+      } catch (error2) {
+        console.error("Update notification error:", error2);
+        res.status(500).json({ error: "Failed to update notification." });
+      }
+    }
+  );
+  app2.delete(
+    "/api/admin/notifications/:id",
+    requireAuth,
+    requireRoles("super_admin"),
+    async (req, res) => {
+      try {
+        const nid = Number(req.params.id);
+        if (!Number.isInteger(nid) || nid <= 0) {
+          return res.status(400).json({ error: "Invalid notification ID." });
+        }
+        const existing = (await db.select().from(notifications).where(eq(notifications.id, nid)).limit(1))[0];
+        if (!existing) return res.status(404).json({ error: "Notification not found." });
+        await db.delete(notifications).where(eq(notifications.id, nid));
+        await writeAuditLog({
+          actorUserId: req.authUser.id,
+          actorEmail: req.authUser.email || req.authUser.uid,
+          actorRole: req.authUser.adminRole,
+          action: "NOTIFICATION_DELETED",
+          entityType: "notification",
+          entityId: nid,
+          details: { title: existing.title }
+        });
+        res.json({ ok: true });
+      } catch (error2) {
+        console.error("Delete notification error:", error2);
+        res.status(500).json({ error: "Failed to delete notification." });
       }
     }
   );

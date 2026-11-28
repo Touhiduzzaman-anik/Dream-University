@@ -109,6 +109,8 @@ export interface InstitutionRecord {
   semesterFeeBdt: number | null;
   admissionFeeBdt: number | null;
   estimatedTotalCostBdt: number | null;
+  officialCircularPdfUrl?: string | null;
+  officialCircularTitle?: string | null;
   updatedBy?: string | null;
   publishedCirculars: PublishedCircularSummary[];
   verifiedRules: VerifiedRuleRecord[];
@@ -265,17 +267,29 @@ export type StudentSectionId =
   | 'recommendations'
   | 'reports';
 
+export interface AppNotification {
+  id: number;
+  title: string;
+  summary: string;
+  content: string;
+  category: string;
+  isPublished: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type AdminSectionId =
   | 'overview'
   | 'institutions'
   | 'rankings'
-  | 'circulars'
-  | 'verification'
-  | 'publications'
+  | 'notifications'
   | 'users'
   | 'manage_admins'
   | 'help_support'
-  | 'audit';
+  | 'audit'
+  | 'circulars'
+  | 'verification'
+  | 'publications';
 
 export interface HelpSettingsRecord {
   id: number;

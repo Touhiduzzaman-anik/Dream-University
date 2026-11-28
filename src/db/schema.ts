@@ -101,9 +101,22 @@ export const institutions = pgTable('institutions', {
   semesterFeeBdt: integer('semester_fee_bdt'),
   admissionFeeBdt: integer('admission_fee_bdt'),
   estimatedTotalCostBdt: integer('estimated_total_cost_bdt'),
+  officialCircularPdfUrl: text('official_circular_pdf_url'),
+  officialCircularTitle: text('official_circular_title'),
   updatedBy: text('updated_by'),
   isActive: boolean('is_active').notNull().default(true),
   createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const notifications = pgTable('notifications', {
+  id: serial('id').primaryKey(),
+  title: text('title').notNull(),
+  summary: text('summary').notNull(),
+  content: text('content').notNull(),
+  category: text('category').notNull().default('General'), // 'General' | 'Admission' | 'Exam' | 'Guideline'
+  isPublished: boolean('is_published').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
 export const institutionRankings = pgTable('institution_rankings', {

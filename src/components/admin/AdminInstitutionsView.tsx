@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Building2, ExternalLink, Pencil, Plus, Save, X } from 'lucide-react';
+import { Building2, ExternalLink, FileText, Pencil, Plus, Save, X } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { apiFetch } from '../../lib/authFetch';
 import type { AdmissionCategoryId, AdminRole, InstitutionRecord } from '../../types/domain';
@@ -38,6 +38,8 @@ export function AdminInstitutionsView({
   const [institutionType, setInstitutionType] = useState('Public University');
   const [city, setCity] = useState('Dhaka');
   const [officialWebsite, setOfficialWebsite] = useState('https://');
+  const [officialCircularPdfUrl, setOfficialCircularPdfUrl] = useState('');
+  const [officialCircularTitle, setOfficialCircularTitle] = useState('');
   const [programsText, setProgramsText] = useState('B.Sc. in Computer Science, BBA');
   const [shortNoteEn, setShortNoteEn] = useState('');
   const [perCreditFeeBdt, setPerCreditFeeBdt] = useState('');
@@ -53,6 +55,8 @@ export function AdminInstitutionsView({
   const [editType, setEditType] = useState('Public University');
   const [editCity, setEditCity] = useState('');
   const [editWebsite, setEditWebsite] = useState('');
+  const [editCircularPdfUrl, setEditCircularPdfUrl] = useState('');
+  const [editCircularTitle, setEditCircularTitle] = useState('');
   const [editProgramsText, setEditProgramsText] = useState('');
   const [editShortNoteEn, setEditShortNoteEn] = useState('');
   const [editShortNoteBn, setEditShortNoteBn] = useState('');
@@ -103,6 +107,8 @@ export function AdminInstitutionsView({
           locationEn: `${city}, Bangladesh`,
           locationBn: city,
           officialWebsite,
+          officialCircularPdfUrl: officialCircularPdfUrl.trim() || null,
+          officialCircularTitle: officialCircularTitle.trim() || null,
           shortNoteEn: shortNoteEn || `${nameEn} undergraduate admission directory entry.`,
           shortNoteBn: `${nameBn || nameEn} স্নাতক ভর্তি তথ্য।`,
           programsEn,
@@ -127,6 +133,8 @@ export function AdminInstitutionsView({
       setNameEn('');
       setNameBn('');
       setShortNoteEn('');
+      setOfficialCircularPdfUrl('');
+      setOfficialCircularTitle('');
       setShowForm(false);
       await onRefresh();
     } catch (err: unknown) {
@@ -146,6 +154,8 @@ export function AdminInstitutionsView({
     setEditType(inst.institutionType);
     setEditCity(inst.city);
     setEditWebsite(inst.officialWebsite);
+    setEditCircularPdfUrl(inst.officialCircularPdfUrl ?? '');
+    setEditCircularTitle(inst.officialCircularTitle ?? '');
     setEditProgramsText(inst.programsEn.join(', '));
     setEditShortNoteEn(inst.shortNoteEn);
     setEditShortNoteBn(inst.shortNoteBn);
@@ -182,6 +192,8 @@ export function AdminInstitutionsView({
           locationEn: `${editCity}, Bangladesh`,
           locationBn: editCity,
           officialWebsite: editWebsite,
+          officialCircularPdfUrl: editCircularPdfUrl.trim() || null,
+          officialCircularTitle: editCircularTitle.trim() || null,
           shortNoteEn: editShortNoteEn,
           shortNoteBn: editShortNoteBn,
           programsEn,
@@ -390,6 +402,32 @@ export function AdminInstitutionsView({
                 />
               </div>
 
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+                  {lang === 'bn' ? 'সার্কুলার পিডিএফ URL' : 'Official Circular PDF URL'}
+                </label>
+                <input
+                  type="url"
+                  placeholder="https://.../circular.pdf"
+                  value={officialCircularPdfUrl}
+                  onChange={(e) => setOfficialCircularPdfUrl(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 text-sm text-[#0F172A] focus:border-[#00796B] focus:outline-none dark:border-[#222222] dark:bg-[#121212] dark:text-[#F8FAFC]"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+                  {lang === 'bn' ? 'সার্কুলার শিরোনাম' : 'Official Circular Title'}
+                </label>
+                <input
+                  type="text"
+                  placeholder="2025-2026 Undergraduate Admission Circular"
+                  value={officialCircularTitle}
+                  onChange={(e) => setOfficialCircularTitle(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 text-sm text-[#0F172A] focus:border-[#00796B] focus:outline-none dark:border-[#222222] dark:bg-[#121212] dark:text-[#F8FAFC]"
+                />
+              </div>
+
               <div className="sm:col-span-3">
                 <label className="mb-1 block text-xs font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
                   {lang === 'bn' ? 'সংক্ষিপ্ত বর্ণনা' : 'Short Summary'}
@@ -569,6 +607,30 @@ export function AdminInstitutionsView({
                     </div>
                     <div className="sm:col-span-2">
                       <label className="mb-1 block text-[11px] font-semibold text-[#475569] dark:text-[#94A3B8]">
+                        {lang === 'bn' ? 'সার্কুলার পিডিএফ URL' : 'Official Circular PDF URL'}
+                      </label>
+                      <input
+                        type="url"
+                        placeholder="https://.../circular.pdf"
+                        value={editCircularPdfUrl}
+                        onChange={(e) => setEditCircularPdfUrl(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#0F172A] focus:border-[#00796B] focus:outline-none dark:border-[#222222] dark:bg-[#0A0A0A] dark:text-[#F8FAFC] dark:focus:border-[#26A69A]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-[11px] font-semibold text-[#475569] dark:text-[#94A3B8]">
+                        {lang === 'bn' ? 'সার্কুলার শিরোনাম' : 'Official Circular Title'}
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="2025-2026 Undergraduate Admission Circular"
+                        value={editCircularTitle}
+                        onChange={(e) => setEditCircularTitle(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#0F172A] focus:border-[#00796B] focus:outline-none dark:border-[#222222] dark:bg-[#0A0A0A] dark:text-[#F8FAFC] dark:focus:border-[#26A69A]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-[11px] font-semibold text-[#475569] dark:text-[#94A3B8]">
                         {lang === 'bn' ? 'প্রোগ্রামসমূহ (কমা দিয়ে)' : 'Programs (comma-separated)'}
                       </label>
                       <input
@@ -709,6 +771,18 @@ export function AdminInstitutionsView({
                           <Pencil className="h-3 w-3" aria-hidden="true" />
                           {lang === 'bn' ? 'সম্পাদনা' : 'Edit'}
                         </button>
+                      )}
+                      {inst.officialCircularPdfUrl && (
+                        <a
+                          href={inst.officialCircularPdfUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-semibold text-[#A13D2D] dark:text-[#FFA726] hover:underline shrink-0"
+                          title={inst.officialCircularTitle || 'Official Circular PDF'}
+                        >
+                          <FileText className="h-3 w-3" aria-hidden="true" />
+                          {lang === 'bn' ? 'সার্কুলার' : 'Circular PDF'}
+                        </a>
                       )}
                       <a
                         href={inst.officialWebsite}

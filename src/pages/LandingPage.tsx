@@ -177,6 +177,7 @@ export function LandingPage({
   const isStudentLoggedIn = !authLoading && user?.accountType === 'student';
 
   const [institutions, setInstitutions] = useState<InstitutionRecord[]>([]);
+  const [notificationCount, setNotificationCount] = useState<number>(0);
   const [loadingInsts, setLoadingInsts] = useState(true);
   const [internalSearchQuery, setInternalSearchQuery] = useState('');
   const searchQuery = controlledSearchQuery ?? internalSearchQuery;
@@ -250,14 +251,23 @@ export function LandingPage({
       .finally(() => {
         if (active) setLoadingInsts(false);
       });
+
+    fetch('/api/notifications')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && Array.isArray(data.notifications)) {
+          setNotificationCount(data.notifications.length);
+        }
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, []);
 
   const activeNotificationCount = useMemo(
-    () => buildCircularNotifications(institutions).filter((n) => n.urgency !== 'expired').length,
-    [institutions]
+    () => notificationCount || buildCircularNotifications(institutions).filter((n) => n.urgency !== 'expired').length,
+    [notificationCount, institutions]
   );
 
   const filteredInstitutions = useMemo(() => {
@@ -956,7 +966,7 @@ export function LandingPage({
 
             {activeFeature === 'notifications' && (
               <div id="notifications">
-                <NotificationsSection institutions={institutions} />
+                <NotificationsSection />
               </div>
             )}
 
@@ -1145,29 +1155,48 @@ export function LandingPage({
                 </div>
               )}
 
-              {selectedInstitution.publishedCirculars[0] && (
-                <div className="space-y-3">
+              {(selectedInstitution.officialCircularPdfUrl || selectedInstitution.publishedCirculars[0]) && (
+                <div className="space-y-3 rounded-xl border border-[#00796B]/20 bg-[#00796B]/5 p-3.5 dark:border-[#26A69A]/20 dark:bg-[#26A69A]/5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <FileText className="h-4 w-4 text-[#00796B] dark:text-[#26A69A]" />
+                      <span className="text-xs font-bold text-[#0F172A] dark:text-[#F8FAFC]">
+                        {selectedInstitution.officialCircularTitle || (lang === 'bn' ? 'অফিশিয়াল ভর্তি সার্কুলার (পিডিএফ)' : 'Official Admission Circular (PDF)')}
+                      </span>
+                    </div>
+                    {selectedInstitution.officialCircularPdfUrl && (
+                      <a
+                        href={selectedInstitution.officialCircularPdfUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#00796B] dark:text-[#26A69A] hover:underline"
+                      >
+                        {lang === 'bn' ? 'ডাউনলোড / নতুন ট্যাবে দেখুন' : 'View / Download PDF'}
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => setShowPdfPreview((p) => !p)}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#00796B] dark:text-[#26A69A] hover:underline"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#475569] dark:text-[#94A3B8] hover:text-[#00796B] dark:hover:text-[#26A69A] transition-colors"
                   >
-                    <FileText className="h-4 w-4" aria-hidden="true" />
                     {showPdfPreview
                       ? lang === 'bn'
-                        ? 'অফিশিয়াল পিডিএফ লুকান'
-                        : 'Hide Official Circular PDF'
+                        ? 'পিডিএফ প্রিভিউ বন্ধ করুন'
+                        : 'Hide Inline PDF'
                       : lang === 'bn'
-                      ? 'অফিশিয়াল সার্কুলার পিডিএফ দেখুন'
-                      : 'View Official Circular PDF'}
+                      ? 'ইনলাইন প্রিভিউ দেখুন'
+                      : 'Preview PDF Inline'}
                   </button>
 
                   {showPdfPreview && (
                     <div className="rounded-lg border border-[#E2E8F0] dark:border-[#222222] overflow-hidden bg-[#F8FAFC] dark:bg-[#0A0A0A]">
                       <iframe
                         title={`${selectedInstitution.code} Official Circular PDF`}
-                        src={`/api/circulars/${selectedInstitution.publishedCirculars[0].id}/pdf`}
-                        className="h-72 w-full"
+                        src={selectedInstitution.officialCircularPdfUrl || `/api/circulars/${selectedInstitution.publishedCirculars[0].id}/pdf`}
+                        className="h-80 w-full"
                       />
                     </div>
                   )}

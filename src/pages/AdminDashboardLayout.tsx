@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Award,
+  Bell,
   Building2,
-  ClipboardCheck,
-  FileSearch,
-  FileUp,
   History,
   LayoutDashboard,
   LifeBuoy,
@@ -23,6 +21,7 @@ import type {
   AdminCircularRecord,
   AdminOverviewStats,
   AdminSectionId,
+  AppNotification,
   AppRoute,
   AuditLogRecord,
   HelpSettingsRecord,
@@ -34,7 +33,6 @@ import { BrandLogo } from '../components/common/BrandLogo';
 import { LanguageSwitcher } from '../components/common/LanguageSwitcher';
 import { ThemeToggle } from '../components/common/ThemeToggle';
 import { AdminInstitutionsView } from '../components/admin/AdminInstitutionsView';
-import { AdminCircularsAndVerificationView } from '../components/admin/AdminCircularsAndVerificationView';
 import { AdminRankingsView, type AdminRankingRecord } from '../components/admin/AdminRankingsView';
 import { AdminHelpSettingsView } from '../components/admin/AdminHelpSettingsView';
 import {
@@ -43,6 +41,7 @@ import {
   AdminUsersView,
   type StudentAnalyticsSummary,
 } from '../components/admin/AdminUsersAndAuditView';
+import { AdminNotificationsView } from '../components/admin/AdminNotificationsView';
 
 interface AdminDashboardLayoutProps {
   onNavigate: (route: AppRoute) => void;
@@ -60,6 +59,7 @@ export function AdminDashboardLayout({ onNavigate }: AdminDashboardLayoutProps) 
   const [institutions, setInstitutions] = useState<InstitutionRecord[]>([]);
   const [rankings, setRankings] = useState<AdminRankingRecord[]>([]);
   const [circulars, setCirculars] = useState<AdminCircularRecord[]>([]);
+  const [adminNotifications, setAdminNotifications] = useState<AppNotification[]>([]);
   const [users, setUsers] = useState<UserAccountRecord[]>([]);
   const [studentAnalytics, setStudentAnalytics] = useState<StudentAnalyticsSummary | null>(null);
   const [admins, setAdmins] = useState<UserAccountRecord[]>([]);
@@ -97,6 +97,12 @@ export function AdminDashboardLayout({ onNavigate }: AdminDashboardLayoutProps) 
           if (r.ok) {
             const d = await r.json();
             setCirculars(d.circulars ?? []);
+          }
+        }),
+        apiFetch('/api/admin/notifications').then(async (r) => {
+          if (r.ok) {
+            const d = await r.json();
+            setAdminNotifications(d.notifications ?? []);
           }
         }),
         apiFetch('/api/admin/users').then(async (r) => {
@@ -180,9 +186,7 @@ export function AdminDashboardLayout({ onNavigate }: AdminDashboardLayoutProps) 
     { id: 'overview', label: tr('adminMenuOverview'), icon: LayoutDashboard },
     { id: 'institutions', label: tr('adminMenuInstitutions'), icon: Building2 },
     { id: 'rankings', label: tr('adminMenuRankings'), icon: Award },
-    { id: 'circulars', label: tr('adminMenuCirculars'), icon: FileUp },
-    { id: 'verification', label: tr('adminMenuVerification'), icon: FileSearch },
-    { id: 'publications', label: tr('adminMenuPublications'), icon: ClipboardCheck },
+    { id: 'notifications', label: lang === 'bn' ? 'নোটিফিকেশন' : 'Notifications', icon: Bell },
     { id: 'users', label: tr('adminMenuUsers'), icon: Users },
     ...(adminRole === 'super_admin'
       ? [{ id: 'manage_admins' as AdminSectionId, label: tr('adminMenuManageAdmins'), icon: UserCog }]
@@ -420,7 +424,7 @@ export function AdminDashboardLayout({ onNavigate }: AdminDashboardLayoutProps) 
                   </h3>
                   <button
                     type="button"
-                    onClick={() => setActiveSection('verification')}
+                    onClick={() => setActiveSection('notifications')}
                     className="text-xs font-semibold text-[#00796B] dark:text-[#26A69A] hover:underline"
                   >
                     {lang === 'bn' ? 'ভেরিফিকেশন ওয়ার্কস্পেস →' : 'Open PDF Verification →'}
@@ -473,14 +477,10 @@ export function AdminDashboardLayout({ onNavigate }: AdminDashboardLayoutProps) 
               adminRole={adminRole}
               onRefresh={loadAdminWorkspace}
             />
-          ) : activeSection === 'circulars' ||
-            activeSection === 'verification' ||
-            activeSection === 'publications' ? (
-            <AdminCircularsAndVerificationView
-              mode={activeSection}
+          ) : activeSection === 'notifications' ? (
+            <AdminNotificationsView
               adminRole={adminRole}
-              institutions={institutions}
-              circulars={circulars}
+              notifications={adminNotifications}
               onRefresh={loadAdminWorkspace}
             />
           ) : activeSection === 'users' ? (

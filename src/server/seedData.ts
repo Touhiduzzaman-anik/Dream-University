@@ -8,6 +8,7 @@ import {
   helpSettings,
   institutionRankings,
   institutions,
+  notifications,
   studentProfiles,
   users,
 } from '../db/schema.ts';
@@ -164,10 +165,26 @@ async function ensurePostgresSchemaBootstrapped(): Promise<void> {
   // 1. Fast path: check if core tables already exist. If so, skip DDL execution completely.
   try {
     const tableProbe = await db.execute(sql`
-      SELECT to_regclass('public.users') AS users_table, to_regclass('public.institutions') AS inst_table;
+      SELECT 
+        to_regclass('public.users') AS users_table, 
+        to_regclass('public.institutions') AS inst_table,
+        to_regclass('public.notifications') AS notifications_table;
     `);
-    const probeRow = tableProbe.rows[0] as { users_table?: string | null; inst_table?: string | null } | undefined;
-    if (probeRow?.users_table && probeRow?.inst_table) {
+    const probeRow = tableProbe.rows[0] as { 
+      users_table?: string | null; 
+      inst_table?: string | null;
+      notifications_table?: string | null;
+    } | undefined;
+    if (probeRow?.users_table && probeRow?.inst_table && probeRow?.notifications_table) {
+      // Ensure columns exist even if core table probe succeeded
+      try {
+        await db.execute(sql`
+          ALTER TABLE institutions ADD COLUMN IF NOT EXISTS official_circular_pdf_url TEXT;
+          ALTER TABLE institutions ADD COLUMN IF NOT EXISTS official_circular_title TEXT;
+        `);
+      } catch {
+        // safe ignore
+      }
       return;
     }
   } catch (probeError: any) {
@@ -364,7 +381,20 @@ async function ensurePostgresSchemaBootstrapped(): Promise<void> {
         updated_at TIMESTAMP NOT NULL DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS notifications (
+        id SERIAL PRIMARY KEY,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        content TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'General',
+        is_published BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+
       ALTER TABLE institutions ADD COLUMN IF NOT EXISTS updated_by TEXT;
+      ALTER TABLE institutions ADD COLUMN IF NOT EXISTS official_circular_pdf_url TEXT;
+      ALTER TABLE institutions ADD COLUMN IF NOT EXISTS official_circular_title TEXT;
       ALTER TABLE institution_rankings ADD COLUMN IF NOT EXISTS updated_by TEXT;
       ALTER TABLE circulars ADD COLUMN IF NOT EXISTS updated_by TEXT;
       ALTER TABLE admission_rules ADD COLUMN IF NOT EXISTS updated_by TEXT;
@@ -401,6 +431,56 @@ async function runIdempotentSeed(): Promise<void> {
       updatedBy: null,
     })
     .onConflictDoNothing({ target: helpSettings.id });
+
+  // 1c. Seed initial text-based news notifications if none exist
+  try {
+    const existingNotices = await db.select({ id: notifications.id }).from(notifications).limit(1);
+    if (existingNotices.length === 0) {
+      await db.insert(notifications).values([
+        {
+          title: '২০২৫-২০২৬ শিক্ষাবর্ষের বিশ্ববিদ্যালয় ভর্তি পরীক্ষার সমন্বিত সময়সূচি ও দিকনির্দেশনা',
+          summary: 'বাংলাদেশের সকল স্বায়ত্তশাসিত, সাধারণ পাবলিক, প্রকৌশল, মেডিকেল ও জিএসটি গুচ্ছ বিশ্ববিদ্যালয়ের ২০২৫-২০২৬ শিক্ষাবর্ষের ভর্তি কার্যক্রমের প্রাথমিক বিজ্ঞপ্তি ও আবেদনের শর্তাবলী।',
+          content: `বাংলাদেশের ২০২৫-২০২৬ শিক্ষাবর্ষে স্নাতক প্রথম বর্ষে ভর্তিচ্ছু শিক্ষার্থীদের সুবিধার্থে দেশের সকল স্বায়ত্তশাসিত ও পাবলিক বিশ্ববিদ্যালয়ের ভর্তি কার্যক্রমের বিজ্ঞপ্তি প্রকাশিত হচ্ছে।
+
+১. ঢাকা বিশ্ববিদ্যালয়, জাহাঙ্গীরনগর বিশ্ববিদ্যালয়, রাজশাহী বিশ্ববিদ্যালয় ও চট্টগ্রাম বিশ্ববিদ্যালয় নিজস্ব পদ্ধতিতে পরীক্ষা গ্রহণ করবে।
+২. বুয়েট এবং প্রকৌশল গুচ্ছ (চুয়েট, কুয়েট, রুয়েট) প্রাক-নির্বাচনী ও মূল লিখিত পরীক্ষার ভিত্তিতে শিক্ষার্থী ভর্তি করাবে।
+৩. জিএসটি গুচ্ছভুক্ত সাধারণ ও বিজ্ঞান প্রযুক্তি বিশ্ববিদ্যালয়গুলোর জন্য একক আবেদন প্রক্রিয়ার মাধ্যমে ভর্তি পরীক্ষা অনুষ্ঠিত হবে।
+
+সকল শিক্ষার্থীকে নিজ নিজ ইউনিটের ন্যূনতম জিপিএ যোগ্যতা, ৪র্থ বিষয় সংক্রান্ত নিয়মাবলী এবং প্রয়োজনীয় নথিপত্র প্রস্তুত রাখার পরামর্শ দেওয়া হচ্ছে। ড্রিম ইউনিভার্সিটি প্ল্যাটফর্ম থেকে নিয়মিত আপডেট লক্ষ্য রাখুন।`,
+          category: 'Admission',
+          isPublished: true,
+        },
+        {
+          title: 'এসএসসি ও এইচএসসি ফলাফল অনুযায়ী সঠিক ইউনিট ও বিষয় নির্বাচন নির্দেশিকা',
+          summary: 'বিজ্ঞান, মানবিক ও ব্যবসায় শিক্ষা শাখার শিক্ষার্থীদের ফলাফল অনুযায়ী কোন কোন ইউনিটে আবেদনের সুযোগ রয়েছে এবং ৪র্থ বিষয় কীভাবে জিপিএতে গণনা করা হয়।',
+          content: `উচ্চশিক্ষায় কাঙ্ক্ষিত বিষয় পেতে সঠিক ইউনিট নির্বাচন অত্যন্ত গুরুত্বপূর্ণ। অনেক শিক্ষার্থী বিভাগ পরিবর্তন (Arts & Social Sciences বা IBA) ইউনিটে আবেদন করতে দ্বিধাদ্বন্দ্বে ভোগেন।
+
+মূল বিবেচ্য বিষয়সমূহ:
+- মানবিক ও ব্যবসায় শাখার শিক্ষার্থীরা বিভাগ পরিবর্তন ইউনিটের মাধ্যমে অর্থনীতি, আইন, আন্তর্জাতিক সম্পর্ক, ইংরেজি ও গণযোগাযোগের মতো শীর্ষ বিষয়ে পড়ার সুযোগ পান।
+- বিজ্ঞান বিভাগের শিক্ষার্থীরা ইঞ্জিনিয়ারিং ও বিজ্ঞানের পাশাপাশি ব্যবসায় প্রশাসন (আইবিএ ও বাণিজ্য অনুষদ)-এ আবেদন করতে পারেন।
+- মেডিকেল কলেজে ভর্তির ক্ষেত্রে জীববিজ্ঞান ও রসায়নে নির্দিষ্ট গ্রেড পয়েন্ট থাকা বাধ্যতামূলক।
+
+ড্রিম ইউনিভার্সিটির 'স্মার্ট এলিজিবিলিটি চেকার' ব্যবহার করে আপনার জিপিএ ইনপুট দিয়ে তাৎক্ষণিক যোগ্য ইউনিটগুলোর তালিকা দেখুন।`,
+          category: 'Guideline',
+          isPublished: true,
+        },
+        {
+          title: 'ক্যারিয়ার ভিত্তিক সাবজেক্ট ফাইন্ডার ও এআই অ্যাসেসমেন্ট টুল উন্মোচন',
+          summary: 'শিক্ষার্থীদের আগ্রহ, মেধা ও ভবিষ্যৎ জব মার্কেটের চাহিদার সাথে সামঞ্জস্য রেখে সঠিক বিভাগ নির্ধারণে ড্রিম ইউনিভার্সিটির নতুন ইন্টারেক্টিভ কুইজ টুল।',
+          content: `ভর্তি পরীক্ষার প্রস্তুতি চলাকালীন সময়ে শিক্ষার্থীদের সবচেয়ে বড় চ্যালেঞ্জ হলো নিজের পছন্দের বিষয়ের সাথে বাস্তব জব মার্কেটের সম্ভাবনা মেলানো।
+
+ড্রিম ইউনিভার্সিটি আনন্দের সাথে জানাচ্ছে যে আমাদের প্ল্যাটফর্মে যুক্ত হয়েছে ইন্টারেক্টিভ 'ক্যারিয়ার সাবজেক্ট ফাইন্ডার' টুল। এই টুলের মাধ্যমে:
+- মাত্র ৬টি সহজ প্রশ্নের উত্তর দিয়ে নিজের আগ্রহ ও দক্ষতার ক্ষেত্র চিহ্নিত করা যায়।
+- প্রযুক্তি, স্বাস্থ্যসেবা, ব্যবসা ও করপোরেট, সিভিল সার্ভিস বা সামাজিক গবেষণার মতো ফিল্ডে উপযুক্ত বিশ্ববিদ্যালয় ও ডিগ্রির সুপারিশ পাওয়া যায়।
+- সম্পূর্ণ বিনামূল্যে এবং সরাসরি মোবাইল বা কম্পিউটার থেকে যে কোনো শিক্ষার্থী এই সুবিধা গ্রহণ করতে পারবেন।`,
+          category: 'General',
+          isPublished: true,
+        },
+      ]);
+    }
+  } catch (noticeSeedErr) {
+    console.warn('[Seed Data] Notifications initial seed warning:', noticeSeedErr);
+  }
 
   // Ensure a reference student exists for initial testing if needed
   const demoStudentEmail = 'student@dreamuniversity.edu.bd';

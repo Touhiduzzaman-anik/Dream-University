@@ -12,6 +12,7 @@ import {
   helpSettings,
   institutionRankings,
   institutions,
+  notifications,
   otpVerifications,
   studentProfiles,
   users,
@@ -1683,6 +1684,12 @@ export function createApp(): express.Express {
             semesterFeeBdt: semesterFee,
             admissionFeeBdt: admissionFee,
             estimatedTotalCostBdt: estimatedTotal,
+            officialCircularPdfUrl: b.officialCircularPdfUrl
+              ? String(b.officialCircularPdfUrl).trim()
+              : null,
+            officialCircularTitle: b.officialCircularTitle
+              ? String(b.officialCircularTitle).trim()
+              : null,
             updatedBy,
           })
           .returning();
@@ -1783,6 +1790,18 @@ export function createApp(): express.Express {
             semesterFeeBdt: semesterFee,
             admissionFeeBdt: admissionFee,
             estimatedTotalCostBdt: estimatedTotal,
+            officialCircularPdfUrl:
+              'officialCircularPdfUrl' in b
+                ? b.officialCircularPdfUrl
+                  ? String(b.officialCircularPdfUrl).trim()
+                  : null
+                : existing.officialCircularPdfUrl,
+            officialCircularTitle:
+              'officialCircularTitle' in b
+                ? b.officialCircularTitle
+                  ? String(b.officialCircularTitle).trim()
+                  : null
+                : existing.officialCircularTitle,
             updatedBy,
           })
           .where(eq(institutions.id, instId))
@@ -2854,6 +2873,183 @@ export function createApp(): express.Express {
       } catch (error) {
         console.error('Audit log error:', error);
         res.status(500).json({ error: 'Failed to load audit logs.' });
+      }
+    }
+  );
+
+  // ---------------------------------------------------------------------------
+  // Notifications API (public read + admin CRUD)
+  // ---------------------------------------------------------------------------
+
+  // Public: list published notifications
+  app.get('/api/notifications', async (_req, res) => {
+    try {
+      const rows = await db
+        .select()
+        .from(notifications)
+        .where(eq(notifications.isPublished, true))
+        .orderBy(desc(notifications.createdAt));
+      res.json({ notifications: rows });
+    } catch (error) {
+      console.error('Fetch notifications error:', error);
+      res.status(500).json({ error: 'Failed to load notifications.' });
+    }
+  });
+
+  // Public: single published notification
+  app.get('/api/notifications/:id', async (req, res) => {
+    try {
+      const nid = Number(req.params.id);
+      if (!Number.isInteger(nid) || nid <= 0) {
+        return res.status(400).json({ error: 'Invalid notification ID.' });
+      }
+      const rows = await db
+        .select()
+        .from(notifications)
+        .where(and(eq(notifications.id, nid), eq(notifications.isPublished, true)))
+        .limit(1);
+      if (!rows[0]) return res.status(404).json({ error: 'Notification not found.' });
+      res.json({ notification: rows[0] });
+    } catch (error) {
+      console.error('Fetch notification error:', error);
+      res.status(500).json({ error: 'Failed to load notification.' });
+    }
+  });
+
+  // Admin: list all notifications (draft + published)
+  app.get(
+    '/api/admin/notifications',
+    requireAuth,
+    requireRoles('super_admin', 'admin'),
+    async (_req, res) => {
+      try {
+        const rows = await db
+          .select()
+          .from(notifications)
+          .orderBy(desc(notifications.createdAt));
+        res.json({ notifications: rows });
+      } catch (error) {
+        console.error('Admin fetch notifications error:', error);
+        res.status(500).json({ error: 'Failed to load notifications.' });
+      }
+    }
+  );
+
+  // Admin: create notification
+  app.post(
+    '/api/admin/notifications',
+    requireAuth,
+    requireRoles('super_admin', 'admin'),
+    async (req: AuthRequest, res) => {
+      try {
+        const b = req.body ?? {};
+        const title = String(b.title ?? '').trim();
+        const summary = String(b.summary ?? '').trim();
+        const content = String(b.content ?? '').trim();
+        const category = String(b.category ?? 'General').trim();
+        const isPublished = b.isPublished === true || b.isPublished === 'true';
+        if (!title || !summary || !content) {
+          return res.status(400).json({ error: 'title, summary, and content are required.' });
+        }
+        const [created] = await db
+          .insert(notifications)
+          .values({ title, summary, content, category, isPublished })
+          .returning();
+        await writeAuditLog({
+          actorUserId: req.authUser!.id,
+          actorEmail: req.authUser!.email || req.authUser!.uid,
+          actorRole: req.authUser!.adminRole!,
+          action: 'NOTIFICATION_CREATED',
+          entityType: 'notification',
+          entityId: created.id,
+          details: { title, category, isPublished },
+        });
+        res.status(201).json({ notification: created });
+      } catch (error) {
+        console.error('Create notification error:', error);
+        res.status(500).json({ error: 'Failed to create notification.' });
+      }
+    }
+  );
+
+  // Admin: update notification
+  app.put(
+    '/api/admin/notifications/:id',
+    requireAuth,
+    requireRoles('super_admin', 'admin'),
+    async (req: AuthRequest, res) => {
+      try {
+        const nid = Number(req.params.id);
+        if (!Number.isInteger(nid) || nid <= 0) {
+          return res.status(400).json({ error: 'Invalid notification ID.' });
+        }
+        const existing = (
+          await db.select().from(notifications).where(eq(notifications.id, nid)).limit(1)
+        )[0];
+        if (!existing) return res.status(404).json({ error: 'Notification not found.' });
+
+        const b = req.body ?? {};
+        const [updated] = await db
+          .update(notifications)
+          .set({
+            title: b.title ? String(b.title).trim() : existing.title,
+            summary: b.summary ? String(b.summary).trim() : existing.summary,
+            content: b.content ? String(b.content).trim() : existing.content,
+            category: b.category ? String(b.category).trim() : existing.category,
+            isPublished:
+              b.isPublished !== undefined
+                ? b.isPublished === true || b.isPublished === 'true'
+                : existing.isPublished,
+            updatedAt: new Date(),
+          })
+          .where(eq(notifications.id, nid))
+          .returning();
+        await writeAuditLog({
+          actorUserId: req.authUser!.id,
+          actorEmail: req.authUser!.email || req.authUser!.uid,
+          actorRole: req.authUser!.adminRole!,
+          action: 'NOTIFICATION_UPDATED',
+          entityType: 'notification',
+          entityId: nid,
+          details: { title: updated.title },
+        });
+        res.json({ notification: updated });
+      } catch (error) {
+        console.error('Update notification error:', error);
+        res.status(500).json({ error: 'Failed to update notification.' });
+      }
+    }
+  );
+
+  // Admin: delete notification (super_admin only)
+  app.delete(
+    '/api/admin/notifications/:id',
+    requireAuth,
+    requireRoles('super_admin'),
+    async (req: AuthRequest, res) => {
+      try {
+        const nid = Number(req.params.id);
+        if (!Number.isInteger(nid) || nid <= 0) {
+          return res.status(400).json({ error: 'Invalid notification ID.' });
+        }
+        const existing = (
+          await db.select().from(notifications).where(eq(notifications.id, nid)).limit(1)
+        )[0];
+        if (!existing) return res.status(404).json({ error: 'Notification not found.' });
+        await db.delete(notifications).where(eq(notifications.id, nid));
+        await writeAuditLog({
+          actorUserId: req.authUser!.id,
+          actorEmail: req.authUser!.email || req.authUser!.uid,
+          actorRole: req.authUser!.adminRole!,
+          action: 'NOTIFICATION_DELETED',
+          entityType: 'notification',
+          entityId: nid,
+          details: { title: existing.title },
+        });
+        res.json({ ok: true });
+      } catch (error) {
+        console.error('Delete notification error:', error);
+        res.status(500).json({ error: 'Failed to delete notification.' });
       }
     }
   );
