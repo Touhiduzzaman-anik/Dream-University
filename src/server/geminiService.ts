@@ -29,9 +29,9 @@ export interface ExtractedRuleCandidate {
 
 async function generateWithRetry(
   ai: GoogleGenAI,
-  requestFactory: (model: string) => Parameters<GoogleGenAI['models']['generateContent']>[0]
+  requestFactory: (model: string) => Parameters<GoogleGenAI['models']['generateContent']>[0],
+  models: string[] = ['gemini-2.5-flash', 'gemini-2.5-flash-lite']
 ) {
-  const models = ['gemini-4-hydrogen', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
   let lastError: unknown;
 
   for (let attempt = 0; attempt < models.length; attempt++) {
@@ -229,6 +229,8 @@ export async function generateGroundedRecommendations(params: {
     };
   }
 
+  // Ensure prompt stays compact & fast (<3s) by evaluating at most top 12 matches
+  const candidateList = params.eligibleCandidates.slice(0, 12);
   const ai = getGeminiClient();
 
   const prompt = [
@@ -241,7 +243,7 @@ export async function generateGroundedRecommendations(params: {
     `- Tuition Budget (BDT): ${params.studentSummary.tuitionBudgetBdt ?? 'Not specified'}`,
     ``,
     `Verified Eligible Candidates (STRICT ALLOWLIST — ONLY recommend from these exact ruleId values):`,
-    JSON.stringify(params.eligibleCandidates, null, 2),
+    JSON.stringify(candidateList, null, 2),
     ``,
     `Respond in ${params.lang === 'bn' ? 'Bangla (বাংলা)' : 'English'}.`,
     `Classify each chosen eligible candidate into tier: "dream", "match", or "safer".`,
@@ -249,13 +251,15 @@ export async function generateGroundedRecommendations(params: {
     `Do NOT invent admission probabilities, rankings, or institutions outside the list above.`,
   ].join('\n');
 
-  const response = await generateWithRetry(ai, (model) => ({
-    model,
-    contents: prompt,
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      systemInstruction:
-        'You are Dream University’s explainable admission recommender for Bangladesh. Only categorize and explain pre-verified eligible institutions provided in the prompt. Never hallucinate universities or invent fake probabilities.',
+  const response = await generateWithRetry(
+    ai,
+    (model) => ({
+      model,
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingBudget: 0 },
+        systemInstruction:
+          'You are Dream University’s explainable admission recommender for Bangladesh. Only categorize and explain pre-verified eligible institutions provided in the prompt. Never hallucinate universities or invent fake probabilities.',
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -301,7 +305,7 @@ export async function generateGroundedRecommendations(params: {
     }>;
   };
 
-  const candidateMap = new Map(params.eligibleCandidates.map((c) => [c.ruleId, c]));
+  const candidateMap = new Map(candidateList.map((c) => [c.ruleId, c]));
   const validTiers = new Set(['dream', 'match', 'safer']);
 
   const verifiedRecs: GroundedAiRecommendation[] = [];

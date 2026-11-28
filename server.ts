@@ -1435,6 +1435,91 @@ export function createApp(): express.Express {
   app.post('/api/eligibility', requireAuth, handleAuthenticatedEligibilityCheck);
   app.post('/api/public/eligibility', requireAuth, handleAuthenticatedEligibilityCheck);
 
+  function selectTopCandidateMatches<T extends {
+    institutionCode: string;
+    programName: string;
+    city: string;
+    estimatedTotalCostBdt: number | null;
+  }>(
+    candidates: T[],
+    preferences: {
+      preferredSubject?: string | null;
+      preferredCity?: string | null;
+      tuitionBudgetBdt?: number | null;
+    },
+    limit = 12
+  ): T[] {
+    if (candidates.length <= limit) return candidates;
+
+    const prefSub = preferences.preferredSubject?.trim().toLowerCase();
+    const prefCity = preferences.preferredCity?.trim().toLowerCase();
+    const budget = preferences.tuitionBudgetBdt;
+
+    const scored = candidates.map((c) => {
+      let score = 0;
+      const prog = c.programName.toLowerCase();
+      const city = c.city.toLowerCase();
+
+      // Subject match
+      if (prefSub && (prog.includes(prefSub) || prefSub.includes(prog))) {
+        score += 50;
+      }
+
+      // City match
+      if (prefCity && (city.includes(prefCity) || prefCity.includes(city))) {
+        score += 25;
+      }
+
+      // Budget match
+      if (budget !== null && budget !== undefined && Number.isFinite(budget)) {
+        if (c.estimatedTotalCostBdt !== null) {
+          if (c.estimatedTotalCostBdt <= budget) {
+            score += 20;
+          } else {
+            score -= 15;
+          }
+        } else {
+          // Public university minimal tuition
+          score += 15;
+        }
+      }
+
+      // Prefer prominent national universities as top baseline
+      const topCodes = ['DU', 'BUET', 'RU', 'CU', 'JU', 'SUST', 'KUET', 'RUET', 'CUET', 'NSU', 'BRACU', 'IUT', 'BUP', 'JUST', 'MBSTU'];
+      const codeIdx = topCodes.indexOf(c.institutionCode.toUpperCase());
+      if (codeIdx !== -1) {
+        score += (topCodes.length - codeIdx);
+      }
+
+      return { candidate: c, score };
+    });
+
+    scored.sort((a, b) => b.score - a.score);
+
+    const selected: T[] = [];
+    const instCount = new Map<string, number>();
+
+    for (const item of scored) {
+      if (selected.length >= limit) break;
+      const count = instCount.get(item.candidate.institutionCode) || 0;
+      if (count < 2) {
+        selected.push(item.candidate);
+        instCount.set(item.candidate.institutionCode, count + 1);
+      }
+    }
+
+    if (selected.length < limit) {
+      for (const item of scored) {
+        if (selected.length >= limit) break;
+        if (!selected.includes(item.candidate)) {
+          selected.push(item.candidate);
+        }
+      }
+    }
+
+    return selected;
+  }
+
   app.post('/api/public/best-for-u', requireAuth, async (req: AuthRequest, res) => {
     try {
       const body = (req.body ?? {}) as Record<string, unknown>;
@@ -1467,17 +1552,31 @@ export function createApp(): express.Express {
           ? Number(tuitionBudgetRaw)
           : null;
 
+      const preferredSubject = body.preferredSubject ? String(body.preferredSubject).trim() : null;
+      const preferredCity = body.preferredCity ? String(body.preferredCity).trim() : null;
+
+      // Trim the candidate university payload sent to Gemini to top 12 pre-filtered matches for fast response
+      const top12Candidates = selectTopCandidateMatches(
+        eligibleCandidates,
+        {
+          preferredSubject,
+          preferredCity,
+          tuitionBudgetBdt,
+        },
+        12
+      );
+
       const aiResult = await generateGroundedRecommendations({
         studentSummary: {
           sscGpa: parsed.input.sscGpa ?? null,
           hscGpa: parsed.input.hscGpa ?? null,
           hscGroup: parsed.input.hscGroup ?? null,
-          preferredSubject: body.preferredSubject ? String(body.preferredSubject).trim() : null,
-          preferredCity: body.preferredCity ? String(body.preferredCity).trim() : null,
+          preferredSubject,
+          preferredCity,
           tuitionBudgetBdt:
             tuitionBudgetBdt !== null && Number.isFinite(tuitionBudgetBdt) ? tuitionBudgetBdt : null,
         },
-        eligibleCandidates,
+        eligibleCandidates: top12Candidates,
         lang,
       });
 
@@ -1545,6 +1644,16 @@ export function createApp(): express.Express {
           sourceUrl: item.evaluation.source?.officialUrl || '',
         }));
 
+      const top12Candidates = selectTopCandidateMatches(
+        eligibleCandidates,
+        {
+          preferredSubject: profile?.preferredSubject,
+          preferredCity: profile?.preferredCity,
+          tuitionBudgetBdt: profile?.tuitionBudgetBdt,
+        },
+        12
+      );
+
       const aiResult = await generateGroundedRecommendations({
         studentSummary: {
           sscGpa: profile?.sscGpa,
@@ -1554,7 +1663,7 @@ export function createApp(): express.Express {
           preferredCity: profile?.preferredCity,
           tuitionBudgetBdt: profile?.tuitionBudgetBdt,
         },
-        eligibleCandidates,
+        eligibleCandidates: top12Candidates,
         lang,
       });
 

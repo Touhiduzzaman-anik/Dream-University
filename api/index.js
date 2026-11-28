@@ -129300,8 +129300,7 @@ function getGeminiClient() {
     }
   });
 }
-async function generateWithRetry(ai, requestFactory) {
-  const models = ["gemini-4-hydrogen", "gemini-4-hydrogen", "gemini-3.1-flash-lite"];
+async function generateWithRetry(ai, requestFactory, models = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]) {
   let lastError;
   for (let attempt = 0; attempt < models.length; attempt++) {
     const model = models[attempt];
@@ -129423,6 +129422,7 @@ async function generateGroundedRecommendations(params) {
       recommendations: []
     };
   }
+  const candidateList = params.eligibleCandidates.slice(0, 12);
   const ai = getGeminiClient();
   const prompt = [
     `Student Profile:`,
@@ -129434,53 +129434,56 @@ async function generateGroundedRecommendations(params) {
     `- Tuition Budget (BDT): ${params.studentSummary.tuitionBudgetBdt ?? "Not specified"}`,
     ``,
     `Verified Eligible Candidates (STRICT ALLOWLIST \u2014 ONLY recommend from these exact ruleId values):`,
-    JSON.stringify(params.eligibleCandidates, null, 2),
+    JSON.stringify(candidateList, null, 2),
     ``,
     `Respond in ${params.lang === "bn" ? "Bangla (\u09AC\u09BE\u0982\u09B2\u09BE)" : "English"}.`,
     `Classify each chosen eligible candidate into tier: "dream", "match", or "safer".`,
     `Explain strictly based on academic match, relevant programs, location suitability, and budget suitability.`,
     `Do NOT invent admission probabilities, rankings, or institutions outside the list above.`
   ].join("\n");
-  const response = await generateWithRetry(ai, (model) => ({
-    model,
-    contents: prompt,
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      systemInstruction: "You are Dream University\u2019s explainable admission recommender for Bangladesh. Only categorize and explain pre-verified eligible institutions provided in the prompt. Never hallucinate universities or invent fake probabilities.",
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          summary: { type: Type.STRING },
-          recommendations: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                tier: { type: Type.STRING },
-                ruleId: { type: Type.INTEGER },
-                academicMatchReason: { type: Type.STRING },
-                relevantProgramReason: { type: Type.STRING },
-                locationSuitability: { type: Type.STRING },
-                budgetSuitability: { type: Type.STRING }
-              },
-              required: [
-                "tier",
-                "ruleId",
-                "academicMatchReason",
-                "relevantProgramReason",
-                "locationSuitability",
-                "budgetSuitability"
-              ]
+  const response = await generateWithRetry(
+    ai,
+    (model) => ({
+      model,
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingBudget: 0 },
+        systemInstruction: "You are Dream University\u2019s explainable admission recommender for Bangladesh. Only categorize and explain pre-verified eligible institutions provided in the prompt. Never hallucinate universities or invent fake probabilities.",
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summary: { type: Type.STRING },
+            recommendations: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  tier: { type: Type.STRING },
+                  ruleId: { type: Type.INTEGER },
+                  academicMatchReason: { type: Type.STRING },
+                  relevantProgramReason: { type: Type.STRING },
+                  locationSuitability: { type: Type.STRING },
+                  budgetSuitability: { type: Type.STRING }
+                },
+                required: [
+                  "tier",
+                  "ruleId",
+                  "academicMatchReason",
+                  "relevantProgramReason",
+                  "locationSuitability",
+                  "budgetSuitability"
+                ]
+              }
             }
-          }
-        },
-        required: ["summary", "recommendations"]
+          },
+          required: ["summary", "recommendations"]
+        }
       }
-    }
-  }));
+    })
+  );
   const parsed = JSON.parse((response.text ?? "{}").trim());
-  const candidateMap = new Map(params.eligibleCandidates.map((c) => [c.ruleId, c]));
+  const candidateMap = new Map(candidateList.map((c) => [c.ruleId, c]));
   const validTiers = /* @__PURE__ */ new Set(["dream", "match", "safer"]);
   const verifiedRecs = [];
   for (const rec of parsed.recommendations ?? []) {
@@ -140092,6 +140095,60 @@ function createApp() {
   };
   app2.post("/api/eligibility", requireAuth, handleAuthenticatedEligibilityCheck);
   app2.post("/api/public/eligibility", requireAuth, handleAuthenticatedEligibilityCheck);
+  function selectTopCandidateMatches(candidates, preferences, limit = 12) {
+    if (candidates.length <= limit) return candidates;
+    const prefSub = preferences.preferredSubject?.trim().toLowerCase();
+    const prefCity = preferences.preferredCity?.trim().toLowerCase();
+    const budget = preferences.tuitionBudgetBdt;
+    const scored = candidates.map((c) => {
+      let score = 0;
+      const prog = c.programName.toLowerCase();
+      const city = c.city.toLowerCase();
+      if (prefSub && (prog.includes(prefSub) || prefSub.includes(prog))) {
+        score += 50;
+      }
+      if (prefCity && (city.includes(prefCity) || prefCity.includes(city))) {
+        score += 25;
+      }
+      if (budget !== null && budget !== void 0 && Number.isFinite(budget)) {
+        if (c.estimatedTotalCostBdt !== null) {
+          if (c.estimatedTotalCostBdt <= budget) {
+            score += 20;
+          } else {
+            score -= 15;
+          }
+        } else {
+          score += 15;
+        }
+      }
+      const topCodes = ["DU", "BUET", "RU", "CU", "JU", "SUST", "KUET", "RUET", "CUET", "NSU", "BRACU", "IUT", "BUP", "JUST", "MBSTU"];
+      const codeIdx = topCodes.indexOf(c.institutionCode.toUpperCase());
+      if (codeIdx !== -1) {
+        score += topCodes.length - codeIdx;
+      }
+      return { candidate: c, score };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    const selected = [];
+    const instCount = /* @__PURE__ */ new Map();
+    for (const item of scored) {
+      if (selected.length >= limit) break;
+      const count = instCount.get(item.candidate.institutionCode) || 0;
+      if (count < 2) {
+        selected.push(item.candidate);
+        instCount.set(item.candidate.institutionCode, count + 1);
+      }
+    }
+    if (selected.length < limit) {
+      for (const item of scored) {
+        if (selected.length >= limit) break;
+        if (!selected.includes(item.candidate)) {
+          selected.push(item.candidate);
+        }
+      }
+    }
+    return selected;
+  }
   app2.post("/api/public/best-for-u", requireAuth, async (req, res) => {
     try {
       const body = req.body ?? {};
@@ -140117,16 +140174,27 @@ function createApp() {
       }));
       const tuitionBudgetRaw = body.tuitionBudgetBdt;
       const tuitionBudgetBdt = tuitionBudgetRaw !== void 0 && tuitionBudgetRaw !== "" && tuitionBudgetRaw !== null ? Number(tuitionBudgetRaw) : null;
+      const preferredSubject = body.preferredSubject ? String(body.preferredSubject).trim() : null;
+      const preferredCity = body.preferredCity ? String(body.preferredCity).trim() : null;
+      const top12Candidates = selectTopCandidateMatches(
+        eligibleCandidates,
+        {
+          preferredSubject,
+          preferredCity,
+          tuitionBudgetBdt
+        },
+        12
+      );
       const aiResult = await generateGroundedRecommendations({
         studentSummary: {
           sscGpa: parsed.input.sscGpa ?? null,
           hscGpa: parsed.input.hscGpa ?? null,
           hscGroup: parsed.input.hscGroup ?? null,
-          preferredSubject: body.preferredSubject ? String(body.preferredSubject).trim() : null,
-          preferredCity: body.preferredCity ? String(body.preferredCity).trim() : null,
+          preferredSubject,
+          preferredCity,
           tuitionBudgetBdt: tuitionBudgetBdt !== null && Number.isFinite(tuitionBudgetBdt) ? tuitionBudgetBdt : null
         },
-        eligibleCandidates,
+        eligibleCandidates: top12Candidates,
         lang
       });
       res.json({
@@ -140183,6 +140251,15 @@ function createApp() {
         circularTitle: item.evaluation.source?.circularTitle || item.institutionNameEn,
         sourceUrl: item.evaluation.source?.officialUrl || ""
       }));
+      const top12Candidates = selectTopCandidateMatches(
+        eligibleCandidates,
+        {
+          preferredSubject: profile?.preferredSubject,
+          preferredCity: profile?.preferredCity,
+          tuitionBudgetBdt: profile?.tuitionBudgetBdt
+        },
+        12
+      );
       const aiResult = await generateGroundedRecommendations({
         studentSummary: {
           sscGpa: profile?.sscGpa,
@@ -140192,7 +140269,7 @@ function createApp() {
           preferredCity: profile?.preferredCity,
           tuitionBudgetBdt: profile?.tuitionBudgetBdt
         },
-        eligibleCandidates,
+        eligibleCandidates: top12Candidates,
         lang
       });
       res.json({
