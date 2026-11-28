@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -30,7 +30,7 @@ export interface ExtractedRuleCandidate {
 async function generateWithRetry(
   ai: GoogleGenAI,
   requestFactory: (model: string) => Parameters<GoogleGenAI['models']['generateContent']>[0],
-  models: string[] = ['gemini-2.5-flash', 'gemini-2.5-flash-lite']
+  models: string[] = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash']
 ) {
   let lastError: unknown;
 
@@ -40,24 +40,29 @@ async function generateWithRetry(
       return await ai.models.generateContent(requestFactory(model));
     } catch (error: unknown) {
       lastError = error;
-      const msg = error instanceof Error ? error.message : String(error);
-      const isTransient =
-        msg.includes('503') ||
-        msg.includes('UNAVAILABLE') ||
-        msg.includes('429') ||
-        msg.includes('high demand');
-      if (!isTransient || attempt === models.length - 1) {
-        break;
+      const status =
+        (error as { status?: number; statusCode?: number })?.status ??
+        (error as { statusCode?: number })?.statusCode;
+      const message = error instanceof Error ? error.message : String(error);
+      const details =
+        (error as { errorDetails?: unknown })?.errorDetails ||
+        (error as { response?: unknown })?.response ||
+        (error as { error?: unknown })?.error;
+
+      console.error(
+        `[Gemini API Error] Model: "${model}", Attempt: ${attempt + 1}/${models.length}, Status: ${status ?? 'N/A'}, Message: "${message}"`,
+        details ? JSON.stringify(details, null, 2) : error
+      );
+
+      if (attempt < models.length - 1) {
+        await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
       }
-      await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
     }
   }
 
+  console.error('[Gemini API Fatal] All retries exhausted. Raw error details:', lastError);
   const rawMsg = lastError instanceof Error ? lastError.message : String(lastError);
-  if (rawMsg.includes('503') || rawMsg.includes('UNAVAILABLE') || rawMsg.includes('high demand')) {
-    throw new Error('AI service is experiencing temporary high demand. Please retry in a few seconds.');
-  }
-  throw new Error('Unable to generate AI response at this moment. Please try again.');
+  throw lastError instanceof Error ? lastError : new Error(rawMsg || 'Unable to generate AI response.');
 }
 
 export async function extractAdmissionRulesFromCircular(params: {
@@ -98,7 +103,6 @@ export async function extractAdmissionRulesFromCircular(params: {
     model,
     contents: { parts: parts as never },
     config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       systemInstruction:
         'Extract structured Bangladesh university admission eligibility rules accurately from official PDFs and text without fabricating numbers.',
       responseMimeType: 'application/json',
@@ -257,7 +261,6 @@ export async function generateGroundedRecommendations(params: {
       model,
       contents: prompt,
       config: {
-        thinkingConfig: { thinkingBudget: 0 },
         systemInstruction:
           'You are Dream University’s explainable admission recommender for Bangladesh. Only categorize and explain pre-verified eligible institutions provided in the prompt. Never hallucinate universities or invent fake probabilities.',
       responseMimeType: 'application/json',

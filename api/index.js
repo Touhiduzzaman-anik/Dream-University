@@ -129300,7 +129300,7 @@ function getGeminiClient() {
     }
   });
 }
-async function generateWithRetry(ai, requestFactory, models = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]) {
+async function generateWithRetry(ai, requestFactory, models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]) {
   let lastError;
   for (let attempt = 0; attempt < models.length; attempt++) {
     const model = models[attempt];
@@ -129308,19 +129308,21 @@ async function generateWithRetry(ai, requestFactory, models = ["gemini-2.5-flash
       return await ai.models.generateContent(requestFactory(model));
     } catch (error2) {
       lastError = error2;
-      const msg = error2 instanceof Error ? error2.message : String(error2);
-      const isTransient = msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("429") || msg.includes("high demand");
-      if (!isTransient || attempt === models.length - 1) {
-        break;
+      const status = error2?.status ?? error2?.statusCode;
+      const message2 = error2 instanceof Error ? error2.message : String(error2);
+      const details = error2?.errorDetails || error2?.response || error2?.error;
+      console.error(
+        `[Gemini API Error] Model: "${model}", Attempt: ${attempt + 1}/${models.length}, Status: ${status ?? "N/A"}, Message: "${message2}"`,
+        details ? JSON.stringify(details, null, 2) : error2
+      );
+      if (attempt < models.length - 1) {
+        await new Promise((r2) => setTimeout(r2, 400 * (attempt + 1)));
       }
-      await new Promise((r2) => setTimeout(r2, 600 * (attempt + 1)));
     }
   }
+  console.error("[Gemini API Fatal] All retries exhausted. Raw error details:", lastError);
   const rawMsg = lastError instanceof Error ? lastError.message : String(lastError);
-  if (rawMsg.includes("503") || rawMsg.includes("UNAVAILABLE") || rawMsg.includes("high demand")) {
-    throw new Error("AI service is experiencing temporary high demand. Please retry in a few seconds.");
-  }
-  throw new Error("Unable to generate AI response at this moment. Please try again.");
+  throw lastError instanceof Error ? lastError : new Error(rawMsg || "Unable to generate AI response.");
 }
 async function extractAdmissionRulesFromCircular(params) {
   const ai = getGeminiClient();
@@ -129351,7 +129353,6 @@ ${params.rawText}` : ""
     model,
     contents: { parts },
     config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       systemInstruction: "Extract structured Bangladesh university admission eligibility rules accurately from official PDFs and text without fabricating numbers.",
       responseMimeType: "application/json",
       responseSchema: {
@@ -129447,7 +129448,6 @@ async function generateGroundedRecommendations(params) {
       model,
       contents: prompt,
       config: {
-        thinkingConfig: { thinkingBudget: 0 },
         systemInstruction: "You are Dream University\u2019s explainable admission recommender for Bangladesh. Only categorize and explain pre-verified eligible institutions provided in the prompt. Never hallucinate universities or invent fake probabilities.",
         responseMimeType: "application/json",
         responseSchema: {
@@ -140149,6 +140149,43 @@ function createApp() {
     }
     return selected;
   }
+  function buildDeterministicRecommendations(candidates, preferences, lang) {
+    const isBn = lang === "bn";
+    const recommendations = candidates.map((c, index) => {
+      let tier = "match";
+      if (index < Math.min(3, Math.ceil(candidates.length / 3))) {
+        tier = "dream";
+      } else if (index >= Math.max(3, candidates.length - 3)) {
+        tier = "safer";
+      }
+      const prefSub = preferences.preferredSubject?.toLowerCase().trim();
+      const prefCity = preferences.preferredCity?.toLowerCase().trim();
+      const prog = c.programName.toLowerCase();
+      const city = c.city.toLowerCase();
+      const subMatch = prefSub && (prog.includes(prefSub) || prefSub.includes(prog));
+      const cityMatch = prefCity && (city.includes(prefCity) || prefCity.includes(city));
+      const academicMatchReason = isBn ? `\u0986\u09AA\u09A8\u09BE\u09B0 \u098F\u09B8\u098F\u09B8\u09B8\u09BF \u0993 \u098F\u0987\u099A\u098F\u09B8\u09B8\u09BF \u09AB\u09B2\u09BE\u09AB\u09B2\u09C7\u09B0 \u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u09A4\u09C7 ${c.institutionNameBn}-\u098F\u09B0 \u098F\u0987 \u09AA\u09CD\u09B0\u09CB\u0997\u09CD\u09B0\u09BE\u09AE\u09C7\u09B0 \u09B8\u0995\u09B2 \u09AD\u09B0\u09CD\u09A4\u09BF \u09B6\u09B0\u09CD\u09A4\u09BE\u09AC\u09B2\u09C0 \u09B6\u09A4\u09AD\u09BE\u0997 \u09AA\u09C2\u09B0\u09A3 \u09B9\u09DF\u09C7\u099B\u09C7\u0964` : `Deterministically satisfies all academic admission criteria for ${c.programName} at ${c.institutionNameEn}.`;
+      const relevantProgramReason = subMatch ? isBn ? `\u0986\u09AA\u09A8\u09BE\u09B0 \u0995\u09BE\u0999\u09CD\u0995\u09CD\u09B7\u09BF\u09A4 \u09AC\u09BF\u09B7\u09DF\u09C7\u09B0 (${preferences.preferredSubject}) \u09B8\u09BE\u09A5\u09C7 \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u09B8\u09BE\u09AE\u099E\u09CD\u099C\u09B8\u09CD\u09AF\u09AA\u09C2\u09B0\u09CD\u09A3\u0964` : `Strongly aligns with your preferred discipline of study (${preferences.preferredSubject}).` : isBn ? `${c.programName} \u098F\u0995\u099F\u09BF \u09B6\u09C0\u09B0\u09CD\u09B7 \u0995\u09CD\u09AF\u09BE\u09B0\u09BF\u09DF\u09BE\u09B0\u09AE\u09C1\u0996\u09C0 \u0989\u099A\u09CD\u099A\u09B6\u09BF\u0995\u09CD\u09B7\u09BE \u09AA\u09CD\u09B0\u09CB\u0997\u09CD\u09B0\u09BE\u09AE\u0964` : `${c.programName} is a top career-oriented undergraduate track.`;
+      const locationSuitability = cityMatch ? isBn ? `\u0986\u09AA\u09A8\u09BE\u09B0 \u09AA\u099B\u09A8\u09CD\u09A6\u09C7\u09B0 \u09B6\u09B9\u09B0 ${c.city}-\u09A4\u09C7 \u09AC\u09BF\u09B6\u09CD\u09AC\u09AC\u09BF\u09A6\u09CD\u09AF\u09BE\u09B2\u09DF \u0995\u09CD\u09AF\u09BE\u09AE\u09CD\u09AA\u09BE\u09B8 \u0985\u09AC\u09B8\u09CD\u09A5\u09BF\u09A4\u0964` : `Campus is located in your preferred study city (${c.city}).` : isBn ? `\u0995\u09CD\u09AF\u09BE\u09AE\u09CD\u09AA\u09BE\u09B8 ${c.city}-\u09A4\u09C7 \u0985\u09AC\u09B8\u09CD\u09A5\u09BF\u09A4\u0964` : `Campus located in ${c.city}.`;
+      const budgetSuitability = c.estimatedTotalCostBdt ? isBn ? `\u0986\u09A8\u09C1\u09AE\u09BE\u09A8\u09BF\u0995 \u09EA \u09AC\u099B\u09B0\u09C7\u09B0 \u09AE\u09CB\u099F \u0996\u09B0\u099A \u09AA\u09CD\u09B0\u09BE\u09DF \u09F3 ${c.estimatedTotalCostBdt.toLocaleString()}\u0964` : `Estimated 4-year tuition & fees: ~BDT ${c.estimatedTotalCostBdt.toLocaleString()}.` : isBn ? `\u09AA\u09BE\u09AC\u09B2\u09BF\u0995 \u09AC\u09BF\u09B6\u09CD\u09AC\u09AC\u09BF\u09A6\u09CD\u09AF\u09BE\u09B2\u09DF \u09AC\u09BF\u09A7\u09BE\u09DF \u09B8\u09B0\u0995\u09BE\u09B0\u09BF \u09A8\u09BF\u09B0\u09CD\u09A7\u09BE\u09B0\u09BF\u09A4 \u0985\u09A4\u09CD\u09AF\u09A8\u09CD\u09A4 \u09B8\u09BE\u09B6\u09CD\u09B0\u09DF\u09C0 \u0996\u09B0\u099A\u09C7 \u09AA\u09DC\u09BE\u09B0 \u09B8\u09C1\u09AF\u09CB\u0997\u0964` : `Subsidized public university tuition fees with minimal semester costs.`;
+      return {
+        tier,
+        ruleId: c.ruleId,
+        institutionCode: c.institutionCode,
+        institutionNameEn: c.institutionNameEn,
+        institutionNameBn: c.institutionNameBn,
+        programName: c.programName,
+        academicMatchReason,
+        relevantProgramReason,
+        locationSuitability,
+        budgetSuitability,
+        circularTitle: c.circularTitle,
+        sourceUrl: c.sourceUrl
+      };
+    });
+    const summary = isBn ? `\u0986\u09AA\u09A8\u09BE\u09B0 \u09AF\u09BE\u099A\u09BE\u0987\u0995\u09C3\u09A4 \u09AF\u09CB\u0997\u09CD\u09AF\u09A4\u09BE\u09B0 \u0993\u09AA\u09B0 \u09AD\u09BF\u09A4\u09CD\u09A4\u09BF \u0995\u09B0\u09C7 \u09B6\u09C0\u09B0\u09CD\u09B7 ${candidates.length}\u099F\u09BF \u09B8\u09C7\u09B0\u09BE \u09AA\u09CD\u09B0\u09CB\u0997\u09CD\u09B0\u09BE\u09AE\u09C7\u09B0 \u09A4\u09BE\u09B2\u09BF\u0995\u09BE \u09B8\u09BE\u099C\u09BE\u09A8\u09CB \u09B9\u09DF\u09C7\u099B\u09C7\u0964` : `Curated top ${candidates.length} eligible programs matching your academic qualifications and preferences.`;
+    return { summary, recommendations };
+  }
   app2.post("/api/public/best-for-u", requireAuth, async (req, res) => {
     try {
       const body = req.body ?? {};
@@ -140185,18 +140222,31 @@ function createApp() {
         },
         12
       );
-      const aiResult = await generateGroundedRecommendations({
-        studentSummary: {
-          sscGpa: parsed.input.sscGpa ?? null,
-          hscGpa: parsed.input.hscGpa ?? null,
-          hscGroup: parsed.input.hscGroup ?? null,
-          preferredSubject,
-          preferredCity,
-          tuitionBudgetBdt: tuitionBudgetBdt !== null && Number.isFinite(tuitionBudgetBdt) ? tuitionBudgetBdt : null
-        },
-        eligibleCandidates: top12Candidates,
-        lang
-      });
+      let aiResult;
+      try {
+        aiResult = await generateGroundedRecommendations({
+          studentSummary: {
+            sscGpa: parsed.input.sscGpa ?? null,
+            hscGpa: parsed.input.hscGpa ?? null,
+            hscGroup: parsed.input.hscGroup ?? null,
+            preferredSubject,
+            preferredCity,
+            tuitionBudgetBdt: tuitionBudgetBdt !== null && Number.isFinite(tuitionBudgetBdt) ? tuitionBudgetBdt : null
+          },
+          eligibleCandidates: top12Candidates,
+          lang
+        });
+      } catch (geminiError) {
+        console.warn(
+          "[Best for U] Gemini recommender unavailable or failed, applying deterministic fallback:",
+          geminiError
+        );
+        aiResult = buildDeterministicRecommendations(
+          top12Candidates,
+          { preferredSubject, preferredCity, tuitionBudgetBdt },
+          lang
+        );
+      }
       res.json({
         eligibleCount: eligibleCandidates.length,
         totalEvaluated: evaluations.length,
@@ -140260,18 +140310,35 @@ function createApp() {
         },
         12
       );
-      const aiResult = await generateGroundedRecommendations({
-        studentSummary: {
-          sscGpa: profile?.sscGpa,
-          hscGpa: profile?.hscGpa,
-          hscGroup: profile?.hscGroup,
-          preferredSubject: profile?.preferredSubject,
-          preferredCity: profile?.preferredCity,
-          tuitionBudgetBdt: profile?.tuitionBudgetBdt
-        },
-        eligibleCandidates: top12Candidates,
-        lang
-      });
+      let aiResult;
+      try {
+        aiResult = await generateGroundedRecommendations({
+          studentSummary: {
+            sscGpa: profile?.sscGpa,
+            hscGpa: profile?.hscGpa,
+            hscGroup: profile?.hscGroup,
+            preferredSubject: profile?.preferredSubject,
+            preferredCity: profile?.preferredCity,
+            tuitionBudgetBdt: profile?.tuitionBudgetBdt
+          },
+          eligibleCandidates: top12Candidates,
+          lang
+        });
+      } catch (geminiError) {
+        console.warn(
+          "[Student Recommendations] Gemini recommender failed, applying deterministic fallback:",
+          geminiError
+        );
+        aiResult = buildDeterministicRecommendations(
+          top12Candidates,
+          {
+            preferredSubject: profile?.preferredSubject,
+            preferredCity: profile?.preferredCity,
+            tuitionBudgetBdt: profile?.tuitionBudgetBdt
+          },
+          lang
+        );
+      }
       res.json({
         eligibleCount: eligibleCandidates.length,
         summary: aiResult.summary,

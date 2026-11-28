@@ -43,6 +43,7 @@ import {
 import {
   extractAdmissionRulesFromCircular,
   generateGroundedRecommendations,
+  type GroundedAiRecommendation,
 } from './src/server/geminiService.ts';
 import { buildCircularPdfBase64 } from './src/server/pdfGenerator.ts';
 import { ensureSeeded } from './src/server/seedData.ts';
@@ -1520,6 +1521,95 @@ export function createApp(): express.Express {
     return selected;
   }
 
+  function buildDeterministicRecommendations(
+    candidates: Array<{
+      ruleId: number;
+      institutionId: number;
+      institutionCode: string;
+      institutionNameEn: string;
+      institutionNameBn: string;
+      institutionType: string;
+      city: string;
+      programName: string;
+      estimatedTotalCostBdt: number | null;
+      circularTitle: string;
+      sourceUrl: string;
+    }>,
+    preferences: {
+      preferredSubject?: string | null;
+      preferredCity?: string | null;
+      tuitionBudgetBdt?: number | null;
+    },
+    lang: 'en' | 'bn'
+  ): { summary: string; recommendations: GroundedAiRecommendation[] } {
+    const isBn = lang === 'bn';
+    const recommendations: GroundedAiRecommendation[] = candidates.map((c, index) => {
+      let tier: 'dream' | 'match' | 'safer' = 'match';
+      if (index < Math.min(3, Math.ceil(candidates.length / 3))) {
+        tier = 'dream';
+      } else if (index >= Math.max(3, candidates.length - 3)) {
+        tier = 'safer';
+      }
+
+      const prefSub = preferences.preferredSubject?.toLowerCase().trim();
+      const prefCity = preferences.preferredCity?.toLowerCase().trim();
+      const prog = c.programName.toLowerCase();
+      const city = c.city.toLowerCase();
+
+      const subMatch = prefSub && (prog.includes(prefSub) || prefSub.includes(prog));
+      const cityMatch = prefCity && (city.includes(prefCity) || prefCity.includes(city));
+
+      const academicMatchReason = isBn
+        ? `আপনার এসএসসি ও এইচএসসি ফলাফলের ভিত্তিতে ${c.institutionNameBn}-এর এই প্রোগ্রামের সকল ভর্তি শর্তাবলী শতভাগ পূরণ হয়েছে।`
+        : `Deterministically satisfies all academic admission criteria for ${c.programName} at ${c.institutionNameEn}.`;
+
+      const relevantProgramReason = subMatch
+        ? (isBn
+            ? `আপনার কাঙ্ক্ষিত বিষয়ের (${preferences.preferredSubject}) সাথে সরাসরি সামঞ্জস্যপূর্ণ।`
+            : `Strongly aligns with your preferred discipline of study (${preferences.preferredSubject}).`)
+        : (isBn
+            ? `${c.programName} একটি শীর্ষ ক্যারিয়ারমুখী উচ্চশিক্ষা প্রোগ্রাম।`
+            : `${c.programName} is a top career-oriented undergraduate track.`);
+
+      const locationSuitability = cityMatch
+        ? (isBn
+            ? `আপনার পছন্দের শহর ${c.city}-তে বিশ্ববিদ্যালয় ক্যাম্পাস অবস্থিত।`
+            : `Campus is located in your preferred study city (${c.city}).`)
+        : (isBn
+            ? `ক্যাম্পাস ${c.city}-তে অবস্থিত।`
+            : `Campus located in ${c.city}.`);
+
+      const budgetSuitability = c.estimatedTotalCostBdt
+        ? (isBn
+            ? `আনুমানিক ৪ বছরের মোট খরচ প্রায় ৳ ${c.estimatedTotalCostBdt.toLocaleString()}।`
+            : `Estimated 4-year tuition & fees: ~BDT ${c.estimatedTotalCostBdt.toLocaleString()}.`)
+        : (isBn
+            ? `পাবলিক বিশ্ববিদ্যালয় বিধায় সরকারি নির্ধারিত অত্যন্ত সাশ্রয়ী খরচে পড়ার সুযোগ।`
+            : `Subsidized public university tuition fees with minimal semester costs.`);
+
+      return {
+        tier,
+        ruleId: c.ruleId,
+        institutionCode: c.institutionCode,
+        institutionNameEn: c.institutionNameEn,
+        institutionNameBn: c.institutionNameBn,
+        programName: c.programName,
+        academicMatchReason,
+        relevantProgramReason,
+        locationSuitability,
+        budgetSuitability,
+        circularTitle: c.circularTitle,
+        sourceUrl: c.sourceUrl,
+      };
+    });
+
+    const summary = isBn
+      ? `আপনার যাচাইকৃত যোগ্যতার ওপর ভিত্তি করে শীর্ষ ${candidates.length}টি সেরা প্রোগ্রামের তালিকা সাজানো হয়েছে।`
+      : `Curated top ${candidates.length} eligible programs matching your academic qualifications and preferences.`;
+
+    return { summary, recommendations };
+  }
+
   app.post('/api/public/best-for-u', requireAuth, async (req: AuthRequest, res) => {
     try {
       const body = (req.body ?? {}) as Record<string, unknown>;
@@ -1566,19 +1656,32 @@ export function createApp(): express.Express {
         12
       );
 
-      const aiResult = await generateGroundedRecommendations({
-        studentSummary: {
-          sscGpa: parsed.input.sscGpa ?? null,
-          hscGpa: parsed.input.hscGpa ?? null,
-          hscGroup: parsed.input.hscGroup ?? null,
-          preferredSubject,
-          preferredCity,
-          tuitionBudgetBdt:
-            tuitionBudgetBdt !== null && Number.isFinite(tuitionBudgetBdt) ? tuitionBudgetBdt : null,
-        },
-        eligibleCandidates: top12Candidates,
-        lang,
-      });
+      let aiResult: { summary: string; recommendations: GroundedAiRecommendation[] };
+      try {
+        aiResult = await generateGroundedRecommendations({
+          studentSummary: {
+            sscGpa: parsed.input.sscGpa ?? null,
+            hscGpa: parsed.input.hscGpa ?? null,
+            hscGroup: parsed.input.hscGroup ?? null,
+            preferredSubject,
+            preferredCity,
+            tuitionBudgetBdt:
+              tuitionBudgetBdt !== null && Number.isFinite(tuitionBudgetBdt) ? tuitionBudgetBdt : null,
+          },
+          eligibleCandidates: top12Candidates,
+          lang,
+        });
+      } catch (geminiError: unknown) {
+        console.warn(
+          '[Best for U] Gemini recommender unavailable or failed, applying deterministic fallback:',
+          geminiError
+        );
+        aiResult = buildDeterministicRecommendations(
+          top12Candidates,
+          { preferredSubject, preferredCity, tuitionBudgetBdt },
+          lang
+        );
+      }
 
       res.json({
         eligibleCount: eligibleCandidates.length,
@@ -1654,18 +1757,35 @@ export function createApp(): express.Express {
         12
       );
 
-      const aiResult = await generateGroundedRecommendations({
-        studentSummary: {
-          sscGpa: profile?.sscGpa,
-          hscGpa: profile?.hscGpa,
-          hscGroup: profile?.hscGroup,
-          preferredSubject: profile?.preferredSubject,
-          preferredCity: profile?.preferredCity,
-          tuitionBudgetBdt: profile?.tuitionBudgetBdt,
-        },
-        eligibleCandidates: top12Candidates,
-        lang,
-      });
+      let aiResult: { summary: string; recommendations: GroundedAiRecommendation[] };
+      try {
+        aiResult = await generateGroundedRecommendations({
+          studentSummary: {
+            sscGpa: profile?.sscGpa,
+            hscGpa: profile?.hscGpa,
+            hscGroup: profile?.hscGroup,
+            preferredSubject: profile?.preferredSubject,
+            preferredCity: profile?.preferredCity,
+            tuitionBudgetBdt: profile?.tuitionBudgetBdt,
+          },
+          eligibleCandidates: top12Candidates,
+          lang,
+        });
+      } catch (geminiError: unknown) {
+        console.warn(
+          '[Student Recommendations] Gemini recommender failed, applying deterministic fallback:',
+          geminiError
+        );
+        aiResult = buildDeterministicRecommendations(
+          top12Candidates,
+          {
+            preferredSubject: profile?.preferredSubject,
+            preferredCity: profile?.preferredCity,
+            tuitionBudgetBdt: profile?.tuitionBudgetBdt,
+          },
+          lang
+        );
+      }
 
       res.json({
         eligibleCount: eligibleCandidates.length,
